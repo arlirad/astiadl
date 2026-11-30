@@ -93,6 +93,12 @@ enum {
 };
 
 enum {
+    PF_X = 1,
+    PF_W = 2,
+    PF_R = 4,
+};
+
+enum {
     DT_NULL         = 0,
     DT_NEEDED       = 1,
     DT_PLTRELSZ     = 2,
@@ -102,6 +108,7 @@ enum {
     DT_RELA         = 7,
     DT_RELASZ       = 8,
     DT_RELAENT      = 9,
+    DT_STRSZ        = 10,
     DT_SYMENT       = 11,
     DT_SONAME       = 14,
     DT_PLTREL       = 20,
@@ -166,7 +173,9 @@ typedef struct {
     uint32_t             phnum;
     uint64_t             span;
     const Elf64_Dyn*     dynamic_section;
+    uint64_t             dynamic_size;
     const char*          strtab;
+    uint64_t             strtab_size;
     const Elf64_Sym*     symtab;
     const uint32_t*      hash;     /* DT_HASH, when present */
     const uint32_t*      gnu_hash; /* DT_GNU_HASH, when present */
