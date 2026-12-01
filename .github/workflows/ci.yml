@@ -59,7 +59,7 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
 
       - name: Build
-        run: cmake --build build --parallel 4 --target astia_boot_initrd
+        run: cmake --build build --parallel 4
 
       - name: Test
         run: ctest --test-dir build -R "astia_(dl|initrd_boot)" --output-on-failure
