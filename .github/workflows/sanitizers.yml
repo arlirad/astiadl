@@ -1,0 +1,145 @@
+name: Sanitizers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LLVM_VERSION: "18"
+    steps:
+      - name: Check out this component
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: component
+
+      - name: Check out the integration tree
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astia
+          path: astia
+          submodules: false
+
+      - name: Expose the pinned LLVM tools
+        run: echo "/usr/lib/llvm-${LLVM_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Initialize the other components
+        run: astia/toolchain/init-submodules.sh
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            binutils clang-${LLVM_VERSION} cmake cpio e2fsprogs \
+            g++-aarch64-linux-gnu gcc-aarch64-linux-gnu gzip lld-${LLVM_VERSION} \
+            llvm-${LLVM_VERSION} mtools ninja-build python3 qemu-system-x86 \
+            xorriso zstd 
+      - name: Overlay this component
+        run: |
+          rm -rf astia/dl
+          mkdir -p astia/dl
+          cp -a component/. astia/dl/
+
+      - name: Configure the sanitizer build
+        run: |
+          cmake -S astia -B build-asan-ubsan -G Ninja \
+            -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
+            -DASTIA_BUILD_TESTS=ON -DASTIA_CROSS_USERSPACE=OFF \
+            -DASTIA_ENABLE_EXTERNAL_TESTS=OFF -DASTIA_ENABLE_MANUAL_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
+            -DCMAKE_CXX_COMPILER=clang++-${LLVM_VERSION} \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -fuse-ld=lld"
+
+      - name: Build
+        run: |
+          cmake --build build-asan-ubsan --parallel 4 --target \
+            astia_dl_test astia_dl_symcount_test astia_dl_mode_test \
+            astia_dl_unload_test astia_dl_iterate_phdr_test \
+            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ctest --test-dir build-asan-ubsan -N -R '^astia_dl_' -L '^sanitizer-host$'
+          ctest --test-dir build-asan-ubsan -R '^astia_dl_' -L '^sanitizer-host$' \
+            --output-on-failure --test-timeout 120 --parallel 1
+
+  tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GCC_VERSION: "13"
+    steps:
+      - name: Check out this component
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: component
+
+      - name: Check out the integration tree
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astia
+          path: astia
+          submodules: false
+
+      - name: Initialize the other components
+        run: astia/toolchain/init-submodules.sh
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            binutils cmake cpio e2fsprogs g++-${GCC_VERSION} \
+            g++-aarch64-linux-gnu gcc-${GCC_VERSION} gcc-aarch64-linux-gnu gzip \
+            mtools ninja-build python3 qemu-system-x86 xorriso zstd \
+            
+      - name: Overlay this component
+        run: |
+          rm -rf astia/dl
+          mkdir -p astia/dl
+          cp -a component/. astia/dl/
+
+      - name: Configure the sanitizer build
+        run: |
+          cmake -S astia -B build-tsan -G Ninja \
+            -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
+            -DASTIA_BUILD_TESTS=ON -DASTIA_CROSS_USERSPACE=OFF \
+            -DASTIA_ENABLE_EXTERNAL_TESTS=OFF -DASTIA_ENABLE_MANUAL_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=gcc-${GCC_VERSION} \
+            -DCMAKE_CXX_COMPILER=g++-${GCC_VERSION} \
+            -DCMAKE_C_FLAGS=-fsanitize=thread \
+            -DCMAKE_CXX_FLAGS=-fsanitize=thread \
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
+
+      - name: Build
+        run: |
+          cmake --build build-tsan --parallel 4 --target \
+            astia_dl_test astia_dl_symcount_test astia_dl_mode_test \
+            astia_dl_unload_test astia_dl_iterate_phdr_test \
+            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test
+
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          ctest --test-dir build-tsan -N -R '^astia_dl_' -L '^sanitizer-host$'
+          ctest --test-dir build-tsan -R '^astia_dl_' -L '^sanitizer-host$' \
+            --output-on-failure --test-timeout 120 --parallel 1
