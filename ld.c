@@ -2140,6 +2140,17 @@ static void run_initializers(const ld_module* modules, int count, int argc, char
         if (!image->used || image->prelinked)
             continue;
 
+        /* The payload's crt0 walks the executable's linker-defined
+           .preinit/.init arrays itself; running them here as well would
+           execute every constructor twice.  DT_INIT has no crt0 counterpart,
+           so keep it for the payload. */
+        if (module == 0) {
+            if (image->init != 0)
+                ((void (*)(int, char**, char**))(uintptr_t) image->init)(argc, argv, envp);
+
+            continue;
+        }
+
         run_module_initializer(image, argc, argv, envp);
     }
 }
