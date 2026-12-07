@@ -2146,7 +2146,8 @@ static void run_initializers(const ld_module* modules, int count, int argc, char
            so keep it for the payload. */
         if (module == 0) {
             if (image->init != 0)
-                ((void (*)(int, char**, char**))(uintptr_t) image->init)(argc, argv, envp);
+                ((void (*)(int, char**, char**))(uintptr_t) image->init)(argc, argv,
+                                                                         envp);
 
             continue;
         }
@@ -3060,6 +3061,33 @@ int dl_iterate_phdr(int (*callback)(struct dl_phdr_info*, size_t, void*), void* 
     }
 
     return 0;
+}
+
+/* The dynamic loader cannot be a DT_NEEDED library: it is the ELF
+ * interpreter.  Programs link libc, so libc exports the dlfcn entry points
+ * as trampolines that resolve these names from the interpreter instead of
+ * carrying a second, crippled implementation. */
+__attribute__((visibility("default"))) void* __astia_dlopen(const char* file, int mode) {
+    return dlopen(file, mode);
+}
+
+__attribute__((visibility("default"))) int __astia_dlclose(void* handle) {
+    return dlclose(handle);
+}
+
+__attribute__((visibility("default"))) void* __astia_dlsym(void*       handle,
+                                                           const char* name) {
+    return dlsym(handle, name);
+}
+
+__attribute__((visibility("default"))) char* __astia_dlerror(void) {
+    return dlerror();
+}
+
+__attribute__((visibility("default"))) int
+__astia_dl_iterate_phdr(int (*callback)(struct dl_phdr_info*, size_t, void*),
+                        void* data) {
+    return dl_iterate_phdr(callback, data);
 }
 
 /* ------------------------------------------------------------------ */
