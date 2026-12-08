@@ -94,7 +94,15 @@ __attribute__((visibility("hidden"))) void* memcpy(void* dest, const void* sourc
                                                    unsigned long size) {
     void* result = dest;
 
+#if defined(__aarch64__)
+    unsigned char*       out = (unsigned char*) dest;
+    const unsigned char* in  = (const unsigned char*) source;
+
+    for (unsigned long i = 0; i < size; ++i)
+        out[i] = in[i];
+#else
     __asm__ volatile("rep movsb" : "+D"(dest), "+S"(source), "+c"(size) : : "memory");
+#endif
 
     return result;
 }
@@ -103,7 +111,14 @@ __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
                                                    unsigned long size) {
     void* result = dest;
 
-    __asm__ volatile("rep stosb" : "+D"(dest), "+c"(size) : "a"(value) : "memory");
+#if defined(__aarch64__)
+    unsigned char* out = (unsigned char*) dest;
+
+    for (unsigned long i = 0; i < size; ++i)
+        out[i] = (unsigned char) value;
+#else
+    __asm__ volatile("rep stosb" : "+D"(dest), "+c"(size) : "a"(value) : : "memory");
+#endif
 
     return result;
 }
@@ -1795,7 +1810,11 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
 
     /* Not signal-reentrant: a handler that lazily binds here would spin. */
     while (__atomic_exchange_n(&g_lazy_lock, 1, __ATOMIC_ACQUIRE) != 0) {
+#if defined(__aarch64__)
+        __asm__ volatile("yield");
+#else
         __asm__ volatile("pause");
+#endif
     }
 
     if (*slot == value) {
@@ -2020,7 +2039,11 @@ static uint32_t g_dtv_count;
 static uint64_t ld_thread_pointer(void) {
     uint64_t tp;
 
+#if defined(__aarch64__)
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp) : : "memory");
+#else
     __asm__ volatile("movq %%fs:0, %0" : "=r"(tp) : : "memory");
+#endif
 
     return tp;
 }

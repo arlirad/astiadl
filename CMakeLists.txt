@@ -23,9 +23,15 @@ target_include_directories(ld_astia PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../libc/include)
 
+if (ASTIA_DL_ARCH STREQUAL "aarch64")
+    set(_astia_dl_arch_flags -mno-outline-atomics -mstrict-align)
+else ()
+    set(_astia_dl_arch_flags -mno-red-zone)
+endif ()
+
 target_compile_options(ld_astia PRIVATE
         -ffreestanding -fno-stack-protector -fno-plt -fno-builtin
-        -fno-asynchronous-unwind-tables -mno-red-zone
+        -fno-asynchronous-unwind-tables ${_astia_dl_arch_flags}
         -Wall -Wextra)
 
 target_link_options(ld_astia PRIVATE
