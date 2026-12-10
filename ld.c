@@ -748,12 +748,45 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
             /* One RELRO interval per image: a second header would overwrite
                the first and leave half the range writable, so refuse it. */
             if (module->relro_size != 0 || phdr[i].p_memsz == 0 ||
-                !load_range_valid(phdr, phnum, phdr[i].p_vaddr, phdr[i].p_memsz, 0) ||
-                base > UINT64_MAX - phdr[i].p_vaddr)
+                base > UINT64_MAX - phdr[i].p_vaddr ||
+                phdr[i].p_vaddr > UINT64_MAX - phdr[i].p_memsz)
                 return -1;
 
-            module->relro_start = base + phdr[i].p_vaddr;
-            module->relro_size  = phdr[i].p_memsz;
+            const uint64_t relro_start = phdr[i].p_vaddr;
+            uint64_t       relro_end   = relro_start + phdr[i].p_memsz;
+            uint64_t       segment_end = 0;
+
+            for (uint32_t j = 0; j < phnum; ++j) {
+                if (phdr[j].p_type != PT_LOAD ||
+                    phdr[j].p_vaddr > UINT64_MAX - phdr[j].p_memsz)
+                    continue;
+
+                const uint64_t end = phdr[j].p_vaddr + phdr[j].p_memsz;
+
+                if (relro_start >= phdr[j].p_vaddr && relro_start < end) {
+                    segment_end = end;
+
+                    break;
+                }
+            }
+
+            /* The linker rounds RELRO up to the page boundary while the last
+               LOAD can end mid-page, so the interval may legitimately stick
+               out by less than one page.  Accept that slack and clamp what we
+               later protect to the part the segment actually maps. */
+            const uint64_t page        = 4096;
+            const uint64_t rounded_end = segment_end > UINT64_MAX - (page - 1)
+                                             ? UINT64_MAX
+                                             : (segment_end + page - 1) & ~(page - 1);
+
+            if (segment_end == 0 || relro_end > rounded_end)
+                return -1;
+
+            if (relro_end > segment_end)
+                relro_end = segment_end;
+
+            module->relro_start = base + relro_start;
+            module->relro_size  = relro_end - relro_start;
         }
 
         if (phdr[i].p_type == PT_DYNAMIC) {
