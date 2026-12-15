@@ -216,6 +216,61 @@ static long ld_open(const char* path) {
                   0, 0);
 }
 
+/* The loader runs before libc, so startup diagnostics go through the AIO ring
+ * as a best-effort write to fd 2 (the console).  Keep them bounded by the same
+ * wait budget as every other loader operation. */
+static char* ld_text(char* out, const char* text) {
+    if (text == 0)
+        return out;
+
+    while (*text != '\0') {
+        *out++ = *text++;
+    }
+
+    return out;
+}
+
+static char* ld_number(char* out, long value) {
+    if (value < 0) {
+        *out++ = '-';
+        value  = -value;
+    }
+
+    char digits[24];
+    int  count = 0;
+
+    do {
+        digits[count++] = (char) ('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+
+    while (count != 0) {
+        *out++ = digits[--count];
+    }
+
+    return out;
+}
+
+static void ld_report(const char* stage, const char* path, const char* soname,
+                      long error) {
+    char message[256];
+
+    char* cursor = message;
+
+    cursor    = ld_text(cursor, "dl: ");
+    cursor    = ld_text(cursor, stage);
+    cursor    = ld_text(cursor, " path=");
+    cursor    = ld_text(cursor, path != 0 ? path : "?");
+    cursor    = ld_text(cursor, " so=");
+    cursor    = ld_text(cursor, soname != 0 && soname[0] != '\0' ? soname : "?");
+    cursor    = ld_text(cursor, " error=");
+    cursor    = ld_number(cursor, error);
+    *cursor++ = '\n';
+
+    (void) aio_op(OP_WRITE, 2, 0, 0, (uint64_t) (uintptr_t) message,
+                  (uint32_t) (cursor - message), 0);
+}
+
 /* ------------------------------------------------------------------ */
 /* Module table                                                        */
 /* ------------------------------------------------------------------ */
@@ -3280,8 +3335,10 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
                 astia_exit(112);
 
             const long fd = ld_open(path);
-            if (fd < 0)
+            if (fd < 0) {
+                ld_report("open", path, 0, fd);
                 astia_exit(113);
+            }
 
             astia_dl_info info = {0};
 
@@ -3308,8 +3365,10 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
             ld_module* loaded = &g_modules[g_module_count];
 
             if (module_init(loaded, info.base, (const Elf64_Phdr*) (uintptr_t) info.phdr,
-                            info.phnum) != 0)
+                            info.phnum) != 0) {
+                ld_report("init", path, 0, -1);
                 astia_exit(127);
+            }
 
             module_activate(loaded);
 
