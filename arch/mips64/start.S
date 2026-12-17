@@ -27,16 +27,40 @@ ld_start:
     daddu   $gp, $gp, $31
 
     /*
-     * TODO(mips64): $25 is the PIC anchor the compiler prologue derives the
-     * GOT from, and it must hold the run-time address of ld_main.  The
-     * linker fills local GOT slots in statically and emits no dynamic
-     * relocations for them, so the load bias has to be known here - but no
-     * supported linker accepts a link-time-constant expression for it in a
-     * shared object.  Until the bootstrap relocation is settled, MIPS64
-     * cannot enter ld_main.
+     * $25 is the PIC anchor the compiler prologue derives the GOT from, so
+     * it must hold the run-time address of ld_main, not its link-time
+     * value: GOT slots for local symbols are filled in statically by the
+     * linker and carry no dynamic relocation to fix them up.  The load
+     * bias comes from AT_BASE, which the kernel sets to the interpreter's
+     * load address; walk argc/argv/envp to the auxv pairs and pick type 7.
      */
-    move    $4, $sp
-    jal     ld_main
+    move    $2, $sp
+    ld      $3, 0($2)          # argc
+    daddiu  $2, $2, 8
+    daddiu  $3, $3, 1          # argv includes the trailing null
+    dsll    $3, $3, 3
+    daddu   $2, $2, $3       # -> envp[0]
+
+2:  ld      $3, 0($2)
+    beqz    $3, 3f
+     daddiu $2, $2, 8
+    b       2b
+     nop
+
+3:  move    $5, $zero        # load bias, 0 if AT_BASE is missing
+
+4:  ld      $3, 0($2)
+    beqz    $3, 6f
+     nop
+    daddiu  $3, $3, -7        # AT_BASE
+    bnez    $3, 4b
+     daddiu $2, $2, 16
+    ld      $5, -8($2)
+
+6:  move    $4, $sp
+    ld      $25, %call16(ld_main)($gp)
+    daddu   $25, $25, $5
+    jalr    $25
      nop
     jr      $2
      nop
