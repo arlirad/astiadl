@@ -14,3 +14,5 @@ ld_lazy_resolve_entry:
     udf     #0
 1:  b       1b
     .size ld_lazy_resolve_entry, .-ld_lazy_resolve_entry
+
+    .section .note.GNU-stack,"",%progbits

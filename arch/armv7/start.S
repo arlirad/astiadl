@@ -93,3 +93,5 @@ __aeabi_memclr4:
 __aeabi_memclr8:
     mov     r2, #0
     b       __aeabi_memset
+
+    .section .note.GNU-stack,"",%progbits
