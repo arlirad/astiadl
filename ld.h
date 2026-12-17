@@ -6,7 +6,9 @@
 /* The ELF subset the linker needs, for either class.  Deliberately not
  * <elf.h>: this runs freestanding, and the layout is the ABI, not the host's
  * headers.  Address-sized fields are uintptr_t, so the same definitions are
- * the ELF64 layout on 64-bit targets and the ELF32 layout on 32-bit ones. */
+ * the ELF64 layout on 64-bit targets and the ELF32 layout on 32-bit ones.
+ * Phdr and Sym order their fields differently between the classes (flags,
+ * value/size), so those two spell out each class's layout explicitly. */
 typedef uintptr_t ld_addr;
 
 typedef struct {
@@ -28,13 +30,18 @@ typedef struct {
 
 typedef struct {
     uint32_t p_type;
+#if UINTPTR_MAX == UINT64_MAX
     uint32_t p_flags;
-    ld_addr  p_offset;
-    ld_addr  p_vaddr;
-    ld_addr  p_paddr;
-    ld_addr  p_filesz;
-    ld_addr  p_memsz;
-    ld_addr  p_align;
+#endif
+    ld_addr p_offset;
+    ld_addr p_vaddr;
+    ld_addr p_paddr;
+    ld_addr p_filesz;
+    ld_addr p_memsz;
+#if UINTPTR_MAX != UINT64_MAX
+    uint32_t p_flags;
+#endif
+    ld_addr p_align;
 } ld_phdr;
 
 typedef struct {
@@ -44,11 +51,18 @@ typedef struct {
 
 typedef struct {
     uint32_t st_name;
+#if UINTPTR_MAX == UINT64_MAX
     uint8_t  st_info;
     uint8_t  st_other;
     uint16_t st_shndx;
-    ld_addr  st_value;
-    ld_addr  st_size;
+#endif
+    ld_addr st_value;
+    ld_addr st_size;
+#if UINTPTR_MAX != UINT64_MAX
+    uint8_t  st_info;
+    uint8_t  st_other;
+    uint16_t st_shndx;
+#endif
 } ld_sym;
 
 /* Legacy ELF64-era names kept for the kernel integration tests
