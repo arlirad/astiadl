@@ -3462,3 +3462,131 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
 
     return *at_entry;
 }
+
+#if UINTPTR_MAX != UINT64_MAX
+/*
+ * The interpreter cannot depend on the libc it loads, so it carries its own
+ * 8-byte atomics for the 32-bit ports (the ifunc queue and the DTV claim use
+ * them).  A byte spinlock is enough: xchg is native on i386 and ldstub on
+ * SPARC/V8.
+ */
+static unsigned char ld_atomic_lock;
+
+static void ld_atomic_begin(void) {
+    while (__atomic_exchange_n(&ld_atomic_lock, 1, __ATOMIC_ACQUIRE)) {
+    }
+}
+
+static void ld_atomic_end(void) {
+    __atomic_store_n(&ld_atomic_lock, 0, __ATOMIC_RELEASE);
+}
+
+unsigned long long __atomic_load_8(const volatile unsigned long long* pointer,
+                                   int                                model) {
+    (void) model;
+
+    ld_atomic_begin();
+
+    const unsigned long long value = *pointer;
+
+    ld_atomic_end();
+
+    return value;
+}
+
+void __atomic_store_8(volatile unsigned long long* pointer, unsigned long long value,
+                      int model) {
+    (void) model;
+
+    ld_atomic_begin();
+
+    *pointer = value;
+
+    ld_atomic_end();
+}
+
+int __atomic_compare_exchange_8(volatile unsigned long long* pointer,
+                                unsigned long long* expected, unsigned long long desired,
+                                int weak, int success_model, int failure_model) {
+    (void) weak;
+    (void) success_model;
+    (void) failure_model;
+
+    ld_atomic_begin();
+
+    const unsigned long long current = *pointer;
+
+    int exchanged = 0;
+
+    if (current == *expected) {
+        *pointer  = desired;
+        exchanged = 1;
+    }
+    else {
+        *expected = current;
+    }
+
+    ld_atomic_end();
+
+    return exchanged;
+}
+
+/* The generic size-taking forms; their C names are compiler builtins, so the
+ * assembly labels carry the libatomic names. */
+void ld_atomic_load(size_t size, void* memory, void* result,
+                    int model) __asm__("__atomic_load");
+
+void ld_atomic_load(size_t size, void* memory, void* result, int model) {
+    (void) model;
+
+    ld_atomic_begin();
+
+    memcpy(result, memory, size);
+
+    ld_atomic_end();
+}
+
+void ld_atomic_store(size_t size, void* memory, void* value,
+                     int model) __asm__("__atomic_store");
+
+void ld_atomic_store(size_t size, void* memory, void* value, int model) {
+    (void) model;
+
+    ld_atomic_begin();
+
+    memcpy(memory, value, size);
+
+    ld_atomic_end();
+}
+
+int ld_atomic_compare_exchange(size_t size, void* memory, void* expected, void* desired,
+                               int success_model,
+                               int failure_model) __asm__("__atomic_compare_exchange");
+
+int ld_atomic_compare_exchange(size_t size, void* memory, void* expected, void* desired,
+                               int success_model, int failure_model) {
+    (void) success_model;
+    (void) failure_model;
+
+    ld_atomic_begin();
+
+    int exchanged = 1;
+
+    for (size_t index = 0; index < size; ++index) {
+        if (((unsigned char*) memory)[index] != ((unsigned char*) expected)[index]) {
+            exchanged = 0;
+
+            break;
+        }
+    }
+
+    if (exchanged)
+        memcpy(memory, desired, size);
+    else
+        memcpy(expected, memory, size);
+
+    ld_atomic_end();
+
+    return exchanged;
+}
+#endif
