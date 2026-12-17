@@ -27,6 +27,26 @@ if (ASTIA_DL_ARCH STREQUAL "aarch64")
     set(_astia_dl_arch_flags -mno-outline-atomics -mstrict-align)
 elseif (ASTIA_DL_ARCH STREQUAL "i686")
     set(_astia_dl_arch_flags -mstackrealign)
+elseif (ASTIA_DL_ARCH STREQUAL "armv7")
+    set(_astia_dl_arch_flags -march=armv7-a -marm -mfloat-abi=soft)
+    # ARMv7-A has no hardware integer divide on every profile, so clang emits
+    # the EABI helpers (__aeabi_idiv and friends): link the arm-none-eabi
+    # libgcc that provides them.  This is a static helper, not a runtime
+    # dependency on the libc the loader loads.
+    find_program(_astia_dl_arm_gcc NAMES arm-none-eabi-gcc)
+    if (_astia_dl_arm_gcc)
+        execute_process(
+                COMMAND ${_astia_dl_arm_gcc} -print-libgcc-file-name
+                OUTPUT_VARIABLE _astia_dl_arm_libgcc
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+        if (_astia_dl_arm_libgcc AND EXISTS "${_astia_dl_arm_libgcc}")
+            get_filename_component(_astia_dl_arm_libgcc_dir
+                    "${_astia_dl_arm_libgcc}" DIRECTORY)
+            target_link_libraries(ld_astia PRIVATE
+                    "-L${_astia_dl_arm_libgcc_dir}" gcc)
+        endif ()
+    endif ()
 else ()
     set(_astia_dl_arch_flags -mno-red-zone)
 endif ()
