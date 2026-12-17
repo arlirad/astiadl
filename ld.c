@@ -403,23 +403,23 @@ static void pin_leave(uint32_t saved) {
 }
 
 static uint64_t dynamic_count(const ld_module* module) {
-    return module->dynamic_size / sizeof(Elf64_Dyn);
+    return module->dynamic_size / sizeof(ld_dyn);
 }
 
 /* The next live entry, or null at DT_NULL or the end of the segment-backed
    table.  Every walk over file-supplied entries goes through this bound. */
-static const Elf64_Dyn* dynamic_entry(const ld_module* module, uint64_t index) {
+static const ld_dyn* dynamic_entry(const ld_module* module, uint64_t index) {
     if (module->dynamic_section == 0 || index >= dynamic_count(module))
         return 0;
 
-    const Elf64_Dyn* entry = &module->dynamic_section[index];
+    const ld_dyn* entry = &module->dynamic_section[index];
 
     return entry->d_tag == DT_NULL ? 0 : entry;
 }
 
 static uint64_t dyn_tag(const ld_module* module, int64_t tag) {
     for (uint64_t index = 0;; ++index) {
-        const Elf64_Dyn* entry = dynamic_entry(module, index);
+        const ld_dyn* entry = dynamic_entry(module, index);
         if (entry == 0)
             return 0;
 
@@ -431,7 +431,7 @@ static uint64_t dyn_tag(const ld_module* module, int64_t tag) {
 /* DT_BIND_NOW carries no value: its presence alone requests eager binding. */
 static int dyn_has(const ld_module* module, int64_t tag) {
     for (uint64_t index = 0;; ++index) {
-        const Elf64_Dyn* entry = dynamic_entry(module, index);
+        const ld_dyn* entry = dynamic_entry(module, index);
         if (entry == 0)
             return 0;
 
@@ -451,7 +451,7 @@ static int dynamic_terminated(const ld_module* module) {
 
 /* Highest mapped address in the image, or zero when a PT_LOAD entry overflows
    the address space.  Every dynamic table and symbol slot must land below it. */
-static uint64_t image_extent_end(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t base) {
+static uint64_t image_extent_end(const ld_phdr* phdr, uint32_t phnum, uint64_t base) {
     uint64_t end = 0;
 
     for (uint32_t i = 0; i < phnum; ++i) {
@@ -475,7 +475,7 @@ static uint64_t image_extent_end(const Elf64_Phdr* phdr, uint32_t phnum, uint64_
 
 /* End of the PT_LOAD segment containing `vaddr`, or zero when no segment
    maps it.  The distance to that end bounds every table the loader indexes. */
-static uint64_t load_extent_end(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t vaddr) {
+static uint64_t load_extent_end(const ld_phdr* phdr, uint32_t phnum, uint64_t vaddr) {
     for (uint32_t i = 0; i < phnum; ++i) {
         if (phdr[i].p_type != PT_LOAD)
             continue;
@@ -497,7 +497,7 @@ static uint64_t load_extent_end(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t
    required permissions.  This is the single containment rule for every
    address the loader derives from file data; clamping would silently turn a
    malformed image into a wrong one. */
-static int load_range_valid(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t vaddr,
+static int load_range_valid(const ld_phdr* phdr, uint32_t phnum, uint64_t vaddr,
                             uint64_t size, uint32_t required_flags) {
     if (vaddr > UINT64_MAX - size)
         return 0;
@@ -587,10 +587,10 @@ static int verneed_table_valid(const ld_module* module) {
         return -1;
 
     for (uint64_t index = 0;; ++index) {
-        if (cursor > UINT64_MAX - sizeof(Elf64_Verneed))
+        if (cursor > UINT64_MAX - sizeof(ld_verneed))
             return -1;
 
-        const Elf64_Verneed* need = (const Elf64_Verneed*) (uintptr_t) cursor;
+        const ld_verneed* need = (const ld_verneed*) (uintptr_t) cursor;
 
         if (!module_range_valid(module, need, sizeof *need, PF_R))
             return -1;
@@ -602,10 +602,10 @@ static int verneed_table_valid(const ld_module* module) {
             uint64_t aux_address = cursor + need->vn_aux;
 
             for (uint32_t aux_index = 0; aux_index < need->vn_cnt; ++aux_index) {
-                if (aux_address > UINT64_MAX - sizeof(Elf64_Vernaux))
+                if (aux_address > UINT64_MAX - sizeof(ld_vernaux))
                     return -1;
 
-                const Elf64_Vernaux* aux = (const Elf64_Vernaux*) (uintptr_t) aux_address;
+                const ld_vernaux* aux = (const ld_vernaux*) (uintptr_t) aux_address;
 
                 if (!module_range_valid(module, aux, sizeof *aux, PF_R) ||
                     !strtab_offset_valid(module, aux->vna_name))
@@ -618,7 +618,7 @@ static int verneed_table_valid(const ld_module* module) {
                     break;
                 }
 
-                if (aux->vna_next < sizeof(Elf64_Vernaux) ||
+                if (aux->vna_next < sizeof(ld_vernaux) ||
                     aux_address > UINT64_MAX - aux->vna_next)
                     return -1;
 
@@ -632,7 +632,7 @@ static int verneed_table_valid(const ld_module* module) {
         if (module->verneednum != 0 && index + 1 >= module->verneednum)
             return 0;
 
-        if (need->vn_next < sizeof(Elf64_Verneed) || cursor > UINT64_MAX - need->vn_next)
+        if (need->vn_next < sizeof(ld_verneed) || cursor > UINT64_MAX - need->vn_next)
             return -1;
 
         const uint64_t next = cursor + need->vn_next;
@@ -655,10 +655,10 @@ static int verdef_table_valid(const ld_module* module) {
         return -1;
 
     for (uint64_t index = 0;; ++index) {
-        if (cursor > UINT64_MAX - sizeof(Elf64_Verdef))
+        if (cursor > UINT64_MAX - sizeof(ld_verdef))
             return -1;
 
-        const Elf64_Verdef* def = (const Elf64_Verdef*) (uintptr_t) cursor;
+        const ld_verdef* def = (const ld_verdef*) (uintptr_t) cursor;
 
         if (!module_range_valid(module, def, sizeof *def, PF_R))
             return -1;
@@ -670,10 +670,10 @@ static int verdef_table_valid(const ld_module* module) {
             uint64_t aux_address = cursor + def->vd_aux;
 
             for (uint32_t aux_index = 0; aux_index < def->vd_cnt; ++aux_index) {
-                if (aux_address > UINT64_MAX - sizeof(Elf64_Verdaux))
+                if (aux_address > UINT64_MAX - sizeof(ld_verdaux))
                     return -1;
 
-                const Elf64_Verdaux* aux = (const Elf64_Verdaux*) (uintptr_t) aux_address;
+                const ld_verdaux* aux = (const ld_verdaux*) (uintptr_t) aux_address;
 
                 if (!module_range_valid(module, aux, sizeof *aux, PF_R) ||
                     !strtab_offset_valid(module, aux->vda_name))
@@ -686,7 +686,7 @@ static int verdef_table_valid(const ld_module* module) {
                     break;
                 }
 
-                if (aux->vda_next < sizeof(Elf64_Verdaux) ||
+                if (aux->vda_next < sizeof(ld_verdaux) ||
                     aux_address > UINT64_MAX - aux->vda_next)
                     return -1;
 
@@ -700,7 +700,7 @@ static int verdef_table_valid(const ld_module* module) {
         if (module->verdefnum != 0 && index + 1 >= module->verdefnum)
             return 0;
 
-        if (def->vd_next < sizeof(Elf64_Verdef) || cursor > UINT64_MAX - def->vd_next)
+        if (def->vd_next < sizeof(ld_verdef) || cursor > UINT64_MAX - def->vd_next)
             return -1;
 
         const uint64_t next = cursor + def->vd_next;
@@ -711,7 +711,7 @@ static int verdef_table_valid(const ld_module* module) {
     }
 }
 
-static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
+static int module_init(ld_module* module, uint64_t base, const ld_phdr* phdr,
                        uint32_t phnum) {
     module->base            = base;
     module->phdr            = phdr;
@@ -848,7 +848,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
             /* One PT_DYNAMIC per image: a second header would replace the
                table every DT_* lookup uses. */
             if (dynamic_found || phdr[i].p_filesz == 0 ||
-                phdr[i].p_filesz % sizeof(Elf64_Dyn) != 0 ||
+                phdr[i].p_filesz % sizeof(ld_dyn) != 0 ||
                 phdr[i].p_filesz > phdr[i].p_memsz ||
                 !load_range_valid(phdr, phnum, phdr[i].p_vaddr, phdr[i].p_filesz, PF_R) ||
                 base > UINT64_MAX - phdr[i].p_vaddr)
@@ -893,7 +893,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     if (!absolute_address(base, dynamic_offset, &dynamic_address))
         return -1;
 
-    module->dynamic_section = (const Elf64_Dyn*) (uintptr_t) dynamic_address;
+    module->dynamic_section = (const ld_dyn*) (uintptr_t) dynamic_address;
     module->dynamic_size    = dynamic_size;
 
     if (!dynamic_terminated(module))
@@ -945,7 +945,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     if (!absolute_address(base, symtab_offset, &symtab_address))
         return -1;
 
-    module->symtab = (const Elf64_Sym*) (uintptr_t) symtab_address;
+    module->symtab = (const ld_sym*) (uintptr_t) symtab_address;
 
     const uint64_t symtab_end = load_extent_end(phdr, phnum, symtab_offset);
 
@@ -1021,7 +1021,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     /* The whole symbol table and every name offset must stay in the image;
        the string table's trailing NUL then bounds every strtab read. */
     if (module->symbol_count != 0) {
-        const uint64_t bytes = (uint64_t) module->symbol_count * sizeof(Elf64_Sym);
+        const uint64_t bytes = (uint64_t) module->symbol_count * sizeof(ld_sym);
 
         if (!load_range_valid(phdr, phnum, symtab_offset, bytes, PF_R))
             return -1;
@@ -1041,7 +1041,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     }
 
     for (uint64_t index = 0;; ++index) {
-        const Elf64_Dyn* entry = dynamic_entry(module, index);
+        const ld_dyn* entry = dynamic_entry(module, index);
         if (entry == 0)
             break;
 
@@ -1075,10 +1075,10 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
 
         if (!absolute_address(base, verneed_offset, &address) ||
             !module_range_valid(module, (const void*) (uintptr_t) address,
-                                sizeof(Elf64_Verneed), PF_R))
+                                sizeof(ld_verneed), PF_R))
             return -1;
 
-        module->verneed = (const Elf64_Verneed*) (uintptr_t) address;
+        module->verneed = (const ld_verneed*) (uintptr_t) address;
     }
 
     if (verdef_offset != 0) {
@@ -1086,17 +1086,25 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
 
         if (!absolute_address(base, verdef_offset, &address) ||
             !module_range_valid(module, (const void*) (uintptr_t) address,
-                                sizeof(Elf64_Verdef), PF_R))
+                                sizeof(ld_verdef), PF_R))
             return -1;
 
-        module->verdef = (const Elf64_Verdef*) (uintptr_t) address;
+        module->verdef = (const ld_verdef*) (uintptr_t) address;
     }
 
     if (verneed_table_valid(module) != 0 || verdef_table_valid(module) != 0)
         return -1;
 
-    const uint64_t rela_offset   = dyn_tag(module, DT_RELA);
-    const uint64_t rela_size     = dyn_tag(module, DT_RELASZ);
+    uint64_t rela_offset = dyn_tag(module, DT_RELA);
+    uint64_t rela_size   = dyn_tag(module, DT_RELASZ);
+
+    /* ELF32 dynamic sections carry REL entries (the addend lives at the
+     * target word); the rest of the interpreter handles both forms. */
+    if (rela_offset == 0) {
+        rela_offset = dyn_tag(module, DT_REL);
+        rela_size   = dyn_tag(module, DT_RELSZ);
+    }
+
     const uint64_t jmprel_offset = dyn_tag(module, DT_JMPREL);
     const uint64_t pltrel_size   = dyn_tag(module, DT_PLTRELSZ);
     const uint64_t pltgot_offset = dyn_tag(module, DT_PLTGOT);
@@ -1107,7 +1115,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         return -1;
 
     if (rela_offset != 0) {
-        if (rela_size % sizeof(Elf64_Rela) != 0 ||
+        if (rela_size % sizeof(ld_reloc) != 0 ||
             !load_range_valid(phdr, phnum, rela_offset, rela_size, PF_R))
             return -1;
 
@@ -1116,12 +1124,12 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         if (!absolute_address(base, rela_offset, &address))
             return -1;
 
-        module->rela      = (const Elf64_Rela*) (uintptr_t) address;
+        module->rela      = (const ld_reloc*) (uintptr_t) address;
         module->rela_size = rela_size;
     }
 
     if (jmprel_offset != 0) {
-        if (pltrel_size % sizeof(Elf64_Rela) != 0 ||
+        if (pltrel_size % sizeof(ld_reloc) != 0 ||
             !load_range_valid(phdr, phnum, jmprel_offset, pltrel_size, PF_R))
             return -1;
 
@@ -1130,15 +1138,15 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         if (!absolute_address(base, jmprel_offset, &address))
             return -1;
 
-        module->jmprel       = (const Elf64_Rela*) (uintptr_t) address;
+        module->jmprel       = (const ld_reloc*) (uintptr_t) address;
         module->pltrel_size  = pltrel_size;
-        module->pltrel_count = pltrel_size / sizeof(Elf64_Rela);
+        module->pltrel_count = pltrel_size / sizeof(ld_reloc);
     }
 
     module->pltrel = pltrel;
 
     if (pltgot_offset != 0) {
-        if (!load_range_valid(phdr, phnum, pltgot_offset, 3 * sizeof(uint64_t),
+        if (!load_range_valid(phdr, phnum, pltgot_offset, 3 * sizeof(ld_addr),
                               PF_R | PF_W))
             return -1;
 
@@ -1147,11 +1155,11 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         if (!absolute_address(base, pltgot_offset, &address))
             return -1;
 
-        module->pltgot = (uint64_t*) (uintptr_t) address;
+        module->pltgot = (ld_addr*) (uintptr_t) address;
     }
 
-    if (pltrel != 0 && pltrel != DT_RELA)
-        return -1; /* REL (not RELA) PLT relocations are not supported */
+    if (pltrel != 0 && pltrel != DT_RELA && pltrel != DT_REL)
+        return -1;
 
     const uint64_t flags  = dyn_tag(module, DT_FLAGS);
     const uint64_t flags1 = dyn_tag(module, DT_FLAGS_1);
@@ -1163,9 +1171,9 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
        applied.  Bind eagerly instead: apply_rela runs before apply_relro. */
     if (module->lazy && module->relro_size != 0) {
         for (uint64_t i = 0; i < module->pltrel_count; ++i) {
-            const Elf64_Rela* entry = &module->jmprel[i];
+            const ld_reloc* entry = &module->jmprel[i];
 
-            if ((uint32_t) (entry->r_info & 0xffffffffu) != LD_R_JUMP_SLOT)
+            if (LD_R_TYPE(entry->r_info) != LD_R_JUMP_SLOT)
                 continue;
 
             if (entry->r_offset > UINT64_MAX - base)
@@ -1218,7 +1226,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     }
 
     if (init_array != 0) {
-        if (init_array_sz % sizeof(uint64_t) != 0 ||
+        if (init_array_sz % sizeof(ld_addr) != 0 ||
             !load_range_valid(phdr, phnum, init_array, init_array_sz, PF_R))
             return -1;
 
@@ -1227,10 +1235,10 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         if (!absolute_address(base, init_array, &address))
             return -1;
 
-        module->init_array      = (const uint64_t*) (uintptr_t) address;
+        module->init_array      = (const ld_addr*) (uintptr_t) address;
         module->init_array_size = init_array_sz;
 
-        for (uint64_t i = 0; i < init_array_sz / sizeof(uint64_t); ++i) {
+        for (uint64_t i = 0; i < init_array_sz / sizeof(ld_addr); ++i) {
             if (module->init_array[i] != 0 &&
                 !image_function_valid(module, module->init_array[i]))
                 return -1;
@@ -1238,7 +1246,7 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
     }
 
     if (fini_array != 0) {
-        if (fini_array_sz % sizeof(uint64_t) != 0 ||
+        if (fini_array_sz % sizeof(ld_addr) != 0 ||
             !load_range_valid(phdr, phnum, fini_array, fini_array_sz, PF_R))
             return -1;
 
@@ -1247,10 +1255,10 @@ static int module_init(ld_module* module, uint64_t base, const Elf64_Phdr* phdr,
         if (!absolute_address(base, fini_array, &address))
             return -1;
 
-        module->fini_array      = (const uint64_t*) (uintptr_t) address;
+        module->fini_array      = (const ld_addr*) (uintptr_t) address;
         module->fini_array_size = fini_array_sz;
 
-        for (uint64_t i = 0; i < fini_array_sz / sizeof(uint64_t); ++i) {
+        for (uint64_t i = 0; i < fini_array_sz / sizeof(ld_addr); ++i) {
             if (module->fini_array[i] != 0 &&
                 !image_function_valid(module, module->fini_array[i]))
                 return -1;
@@ -1295,28 +1303,26 @@ static int relocation_scope_allows(int index) {
     return 0;
 }
 
-static const Elf64_Verdaux* verdef_aux(const Elf64_Verdef* def) {
-    return (const Elf64_Verdaux*) ((const char*) def + def->vd_aux);
+static const ld_verdaux* verdef_aux(const ld_verdef* def) {
+    return (const ld_verdaux*) ((const char*) def + def->vd_aux);
 }
 
-static const Elf64_Vernaux* verneed_aux(const Elf64_Verneed* need) {
-    return (const Elf64_Vernaux*) ((const char*) need + need->vn_aux);
+static const ld_vernaux* verneed_aux(const ld_verneed* need) {
+    return (const ld_vernaux*) ((const char*) need + need->vn_aux);
 }
 
-static const Elf64_Verdef* verdef_next(const Elf64_Verdef* def) {
-    return def->vd_next != 0 ? (const Elf64_Verdef*) ((const char*) def + def->vd_next)
-                             : 0;
+static const ld_verdef* verdef_next(const ld_verdef* def) {
+    return def->vd_next != 0 ? (const ld_verdef*) ((const char*) def + def->vd_next) : 0;
 }
 
-static const Elf64_Vernaux* vernaux_next(const Elf64_Vernaux* aux) {
-    return aux->vna_next != 0 ? (const Elf64_Vernaux*) ((const char*) aux + aux->vna_next)
+static const ld_vernaux* vernaux_next(const ld_vernaux* aux) {
+    return aux->vna_next != 0 ? (const ld_vernaux*) ((const char*) aux + aux->vna_next)
                               : 0;
 }
 
-static const Elf64_Verneed* verneed_next(const Elf64_Verneed* need) {
-    return need->vn_next != 0
-               ? (const Elf64_Verneed*) ((const char*) need + need->vn_next)
-               : 0;
+static const ld_verneed* verneed_next(const ld_verneed* need) {
+    return need->vn_next != 0 ? (const ld_verneed*) ((const char*) need + need->vn_next)
+                              : 0;
 }
 
 /// The version name this module exports for symbol `index`.  A null return
@@ -1338,7 +1344,7 @@ static const char* define_version_name(const ld_module* module, uint32_t index,
     if (idx == 0 || module->verdef == 0)
         return 0; /* local symbol, or no definitions to name */
 
-    const Elf64_Verdef* def = module->verdef;
+    const ld_verdef* def = module->verdef;
 
     for (uint32_t i = 0; def != 0; ++i) {
         if (def->vd_ndx == idx)
@@ -1438,10 +1444,10 @@ static const char* reference_version_name(const ld_module* module, uint32_t inde
     if (idx <= 1)
         return 0;
 
-    const Elf64_Verneed* need = module->verneed;
+    const ld_verneed* need = module->verneed;
 
     for (uint32_t i = 0; need != 0; ++i) {
-        const Elf64_Vernaux* aux = verneed_aux(need);
+        const ld_vernaux* aux = verneed_aux(need);
 
         for (uint32_t a = 0; aux != 0 && a < need->vn_cnt; ++a) {
             if ((aux->vna_other & 0x7fff) == idx)
@@ -1472,8 +1478,7 @@ static const char* reference_version_name(const ld_module* module, uint32_t inde
 static int find_symbol_in_scope(const ld_module* modules, int count,
                                 const ld_module* referrer, uint32_t referrer_sym_index,
                                 const char* name, int global_only, int exclude_module,
-                                const Elf64_Sym** symbol_out,
-                                const ld_module** owner_out) {
+                                const ld_sym** symbol_out, const ld_module** owner_out) {
     const char* wanted = reference_version_name(referrer, referrer_sym_index);
 
     const int versioned = wanted != 0;
@@ -1493,7 +1498,7 @@ static int find_symbol_in_scope(const ld_module* modules, int count,
         }
 
         for (uint32_t index = 1; index < image->symbol_count; ++index) {
-            const Elf64_Sym* symbol = &image->symtab[index];
+            const ld_sym* symbol = &image->symtab[index];
 
             if (symbol->st_shndx == 0)
                 continue; /* undefined */
@@ -1540,7 +1545,7 @@ static int find_symbol_in_scope(const ld_module* modules, int count,
 
 static int find_symbol(const ld_module* modules, int count, const ld_module* referrer,
                        uint32_t referrer_sym_index, const char* name,
-                       const Elf64_Sym** symbol_out, const ld_module** owner_out) {
+                       const ld_sym** symbol_out, const ld_module** owner_out) {
     return find_symbol_in_scope(modules, count, referrer, referrer_sym_index, name, 0, -1,
                                 symbol_out, owner_out);
 }
@@ -1550,7 +1555,7 @@ static int find_symbol(const ld_module* modules, int count, const ld_module* ref
  * modules in load order, excluding RTLD_LOCAL groups. */
 static int find_symbol_global(const ld_module* modules, int count,
                               const ld_module* referrer, uint32_t referrer_sym_index,
-                              const char* name, const Elf64_Sym** symbol_out,
+                              const char* name, const ld_sym** symbol_out,
                               const ld_module** owner_out) {
     return find_symbol_in_scope(modules, count, referrer, referrer_sym_index, name, 1, -1,
                                 symbol_out, owner_out);
@@ -1560,9 +1565,9 @@ static int find_symbol_global(const ld_module* modules, int count,
  * a resolver may call ordinary relocated functions, but not another IFUNC,
  * whose slot is still queued. */
 typedef struct {
-    uint64_t* slot;
-    uint64_t  resolver;
-    int64_t   addend;
+    uintptr_t* slot;
+    uint64_t   resolver;
+    int64_t    addend;
 } ld_ifunc;
 
 typedef uint64_t (*ld_ifunc_resolver)(void);
@@ -1570,7 +1575,7 @@ typedef uint64_t (*ld_ifunc_resolver)(void);
 static ld_ifunc g_ifuncs[LD_MAX_IFUNCS];
 static int      g_ifunc_count;
 
-static int enqueue_ifunc(uint64_t* slot, uint64_t resolver, int64_t addend) {
+static int enqueue_ifunc(uintptr_t* slot, uint64_t resolver, int64_t addend) {
     if (g_ifunc_count == LD_MAX_IFUNCS)
         return -1;
 
@@ -1587,8 +1592,8 @@ static int bind_symbol(const ld_module* module, uint32_t index, uint64_t addend,
     if (index == 0 || index >= module->symbol_count)
         return 2;
 
-    const Elf64_Sym* symbol     = &module->symtab[index];
-    const Elf64_Sym* definition = 0;
+    const ld_sym*    symbol     = &module->symtab[index];
+    const ld_sym*    definition = 0;
     const ld_module* owner      = 0;
 
     if (find_symbol_global(g_modules, g_module_count, module, index,
@@ -1622,39 +1627,43 @@ static int relocation_target_valid(const ld_module* module, uint64_t offset,
     return load_range_valid(module->phdr, module->phnum, offset, size, PF_R | PF_W);
 }
 
-static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t bytes,
+static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t bytes,
                       int skip_jump_slots, uint64_t* pending) {
     if (rela == 0 || bytes == 0)
         return 0;
 
-    const uint64_t entries = bytes / sizeof(Elf64_Rela);
+    const uint64_t entries = bytes / sizeof(ld_reloc);
 
     for (uint64_t i = 0; i < entries; ++i) {
-        const Elf64_Rela* entry = &rela[i];
-        const uint32_t    type  = (uint32_t) (entry->r_info & 0xffffffffu);
-        const uint32_t    index = (uint32_t) (entry->r_info >> 32);
+        const ld_reloc* entry = &rela[i];
+        const uint32_t  type  = LD_R_TYPE(entry->r_info);
+        const uint32_t  index = LD_R_SYM(entry->r_info);
 
         if (type == LD_R_NONE)
             continue;
 
-        uint64_t* where = 0;
+        uintptr_t* where = 0;
 
         if (type != LD_R_COPY && type != LD_R_RELATIVE) {
             const uint64_t write_size =
-                type == LD_R_TPOFF32 ? sizeof(int32_t) : sizeof(uint64_t);
+                type == LD_R_TPOFF32 ? sizeof(int32_t) : sizeof(uintptr_t);
 
             if (!relocation_target_valid(module, entry->r_offset, write_size))
                 return 2;
 
-            where = (uint64_t*) (uintptr_t) (module->base + entry->r_offset);
+            where = (uintptr_t*) (uintptr_t) (module->base + entry->r_offset);
         }
+
+        /* REL stores its addend at the target word; RELA in the entry. */
+        const int64_t addend =
+            where != 0 ? (int64_t) ld_reloc_addend(entry, where) : (int64_t) 0;
 
         if (type == LD_R_JUMP_SLOT && skip_jump_slots) {
             /* GNU ld leaves the link-time PLT stub address in the slot and
                emits no RELATIVE for it.  A PLT stub lives in the executable
                segment, so that range distinguishes an already-relocated slot
                from an unrelocated link-time address. */
-            const uint64_t slot = *where;
+            const uint64_t slot = (uint64_t) *where;
 
             if (slot != 0 && module->text_end > module->text_start) {
                 const int biased = slot >= module->text_start && slot < module->text_end;
@@ -1685,12 +1694,11 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
         if (type == LD_R_IRELATIVE) {
             // The addend is the resolver's address relative to the image base;
             // the result is written in the second phase.
-            if (entry->r_addend < 0 ||
-                !load_range_valid(module->phdr, module->phnum, (uint64_t) entry->r_addend,
-                                  1, PF_X))
+            if (addend < 0 || !load_range_valid(module->phdr, module->phnum,
+                                                (uint64_t) addend, 1, PF_X))
                 return 2;
 
-            if (enqueue_ifunc(where, module->base + (uint64_t) entry->r_addend, 0) != 0)
+            if (enqueue_ifunc(where, module->base + (uint64_t) addend, 0) != 0)
                 astia_exit(149);
 
             continue;
@@ -1700,17 +1708,17 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
             // *where = defining_module->tls_offset + sym->st_value + addend.
             // The offset of the variable inside its block lives in st_value,
             // and a cross-DSO reference must use the provider's block offset.
-            int64_t          value = 0;
-            const Elf64_Sym* symbol =
+            int64_t       value = 0;
+            const ld_sym* symbol =
                 index != 0 && index < module->symbol_count ? &module->symtab[index] : 0;
             if (symbol == 0) {
-                value = module->tls_offset + entry->r_addend;
+                value = module->tls_offset + addend;
             }
             else if (symbol->st_shndx != 0) {
-                value = module->tls_offset + (int64_t) symbol->st_value + entry->r_addend;
+                value = module->tls_offset + (int64_t) symbol->st_value + addend;
             }
             else {
-                const Elf64_Sym* definition = 0;
+                const ld_sym*    definition = 0;
                 const ld_module* def_owner  = 0;
 
                 if (find_symbol(g_modules, g_module_count, module, index,
@@ -1720,13 +1728,13 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
                         return 3;
                 }
                 else {
-                    value = def_owner->tls_offset + (int64_t) definition->st_value +
-                            entry->r_addend;
+                    value =
+                        def_owner->tls_offset + (int64_t) definition->st_value + addend;
                 }
             }
 
             if (type == LD_R_TPOFF64)
-                *where = (uint64_t) value;
+                *where = (uintptr_t) value;
             else
                 *(int32_t*) where = (int32_t) value;
 
@@ -1738,22 +1746,22 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
             // DTV slot and the variable's offset inside that module's block.
             // A default-visible definition is preemptible, so load order (not
             // the referring module) decides which definition wins.
-            uint32_t         id     = 0;
-            int64_t          offset = 0;
-            const Elf64_Sym* symbol =
+            uint32_t      id     = 0;
+            int64_t       offset = 0;
+            const ld_sym* symbol =
                 index != 0 && index < module->symbol_count ? &module->symtab[index] : 0;
 
             if (symbol == 0) {
                 id     = module->id;
-                offset = entry->r_addend;
+                offset = addend;
             }
             else if ((symbol->st_other & 3) != 0) {
                 id     = module->id;
-                offset = (int64_t) symbol->st_value + entry->r_addend;
+                offset = (int64_t) symbol->st_value + addend;
             }
             else {
                 const ld_module* owner      = module;
-                const Elf64_Sym* definition = 0;
+                const ld_sym*    definition = 0;
 
                 if (find_symbol(g_modules, g_module_count, module, index,
                                 module->strtab + symbol->st_name, &definition,
@@ -1761,11 +1769,11 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
                     if ((symbol->st_info >> 4) != 2)
                         return 3;
 
-                    offset = entry->r_addend;
+                    offset = addend;
                 }
                 else {
                     id     = owner->id;
-                    offset = (int64_t) definition->st_value + entry->r_addend;
+                    offset = (int64_t) definition->st_value + addend;
                 }
             }
 
@@ -1782,12 +1790,12 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
             if (index == 0 || index >= module->symbol_count)
                 return 2;
 
-            const Elf64_Sym* symbol = &module->symtab[index];
+            const ld_sym* symbol = &module->symtab[index];
 
             if (!relocation_target_valid(module, entry->r_offset, symbol->st_size))
                 return 2;
 
-            const Elf64_Sym* definition = 0;
+            const ld_sym*    definition = 0;
             const ld_module* owner      = 0;
 
             const int self = (int) (module - g_modules);
@@ -1828,8 +1836,8 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
         if (index == 0 || index >= module->symbol_count)
             return 2;
 
-        const Elf64_Sym* symbol     = &module->symtab[index];
-        const Elf64_Sym* definition = 0;
+        const ld_sym*    symbol     = &module->symtab[index];
+        const ld_sym*    definition = 0;
         const ld_module* owner      = 0;
 
         if (find_symbol(g_modules, g_module_count, module, index,
@@ -1838,7 +1846,7 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
             if ((symbol->st_info >> 4) != 2)
                 return 3;
 
-            *where = type == LD_R_ABS ? (uint64_t) entry->r_addend : 0;
+            *where = type == LD_R_ABS ? (uintptr_t) addend : 0;
 
             continue;
         }
@@ -1846,13 +1854,14 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
         if ((definition->st_info & 0xf) == LD_STT_GNU_IFUNC) {
             // The definition's value is its resolver.  Queue it so the slot
             // receives the resolver's result instead.
-            const int64_t addend = type == LD_R_ABS ? entry->r_addend : 0;
+            const int64_t ifunc_addend = type == LD_R_ABS ? addend : 0;
 
             if (!load_range_valid(owner->phdr, owner->phnum, definition->st_value, 1,
                                   PF_X))
                 return 2;
 
-            if (enqueue_ifunc(where, owner->base + definition->st_value, addend) != 0)
+            if (enqueue_ifunc(where, owner->base + definition->st_value, ifunc_addend) !=
+                0)
                 astia_exit(149);
 
             continue;
@@ -1860,7 +1869,8 @@ static int apply_rela(const ld_module* module, const Elf64_Rela* rela, uint64_t 
 
         const uint64_t value = owner->base + definition->st_value;
 
-        *where = type == LD_R_ABS ? value + (uint64_t) entry->r_addend : value;
+        *where = type == LD_R_ABS ? (uintptr_t) (value + (uint64_t) addend)
+                                  : (uintptr_t) value;
     }
 
     return 0;
@@ -1880,9 +1890,9 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
     if (index >= module->pltrel_count)
         astia_exit(142); /* .rela.plt index out of range */
 
-    const Elf64_Rela* entry  = &module->jmprel[index];
-    const uint32_t    type   = (uint32_t) (entry->r_info & 0xffffffffu);
-    const uint32_t    symbol = (uint32_t) (entry->r_info >> 32);
+    const ld_reloc* entry  = &module->jmprel[index];
+    const uint32_t  type   = (uint32_t) (entry->r_info & 0xffffffffu);
+    const uint32_t  symbol = (uint32_t) (entry->r_info >> 32);
 
     if (type != LD_R_JUMP_SLOT)
         astia_exit(147); /* a lazy PLT slot must be a JUMP_SLOT */
@@ -2131,6 +2141,8 @@ static uint64_t ld_thread_pointer(void) {
 
 #if defined(__aarch64__)
     __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp) : : "memory");
+#elif defined(__i386__)
+    __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
 #else
     __asm__ volatile("movq %%fs:0, %0" : "=r"(tp) : : "memory");
 #endif
@@ -2377,7 +2389,7 @@ static int load_module(const char* name, int flags, int* out, int* is_new) {
 
     ld_module* module = &g_modules[g_module_count];
 
-    if (module_init(module, (uint64_t) mapped, (const Elf64_Phdr*) (uintptr_t) info.phdr,
+    if (module_init(module, (uint64_t) mapped, (const ld_phdr*) (uintptr_t) info.phdr,
                     info.phnum) != 0) {
         (void) astia_dlunmap((uint64_t) mapped);
         set_error_path("dlopen: not a loadable image ", path);
@@ -2401,7 +2413,7 @@ static int load_module(const char* name, int flags, int* out, int* is_new) {
     module->in_global = (flags & RTLD_GLOBAL) != 0;
     module->refcount  = 0;
     module->span      = info.span;
-    module->phdr      = (const Elf64_Phdr*) (uintptr_t) info.phdr;
+    module->phdr      = (const ld_phdr*) (uintptr_t) info.phdr;
     module->phnum     = info.phnum;
 
     set_module_name(module, path);
@@ -2426,7 +2438,7 @@ static int closure_visit(int index, int flags, int* group, int* count, int* adde
     const ld_module* module = &g_modules[index];
 
     for (uint64_t dynamic_index = 0;; ++dynamic_index) {
-        const Elf64_Dyn* entry = dynamic_entry(module, dynamic_index);
+        const ld_dyn* entry = dynamic_entry(module, dynamic_index);
         if (entry == 0)
             break;
 
@@ -2597,7 +2609,7 @@ static int module_referenced(int index) {
             continue;
 
         for (uint64_t dynamic_index = 0;; ++dynamic_index) {
-            const Elf64_Dyn* entry = dynamic_entry(image, dynamic_index);
+            const ld_dyn* entry = dynamic_entry(image, dynamic_index);
             if (entry == 0)
                 break;
 
@@ -2634,7 +2646,7 @@ static int module_referenced_by_non_candidate(int index, const int* group, int c
             continue;
 
         for (uint64_t dynamic_index = 0;; ++dynamic_index) {
-            const Elf64_Dyn* entry = dynamic_entry(image, dynamic_index);
+            const ld_dyn* entry = dynamic_entry(image, dynamic_index);
             if (entry == 0)
                 break;
 
@@ -2686,7 +2698,7 @@ static int unload_safe(const ld_module* module, uintptr_t return_address) {
 static int lookup_symbol_value(const ld_module* module, const char* name,
                                uint64_t* value) {
     for (uint32_t index = 1; index < module->symbol_count; ++index) {
-        const Elf64_Sym* symbol = &module->symtab[index];
+        const ld_sym* symbol = &module->symtab[index];
 
         if (symbol->st_shndx == 0)
             continue;
@@ -3230,7 +3242,7 @@ static uint64_t* auxv_value(uint64_t* sp, int64_t tag) {
    built without that segment is spec-legal, so fall back to the bias the
    kernel recorded in auxv; without either, refuse to guess: a wrong bias
    turns every symbol into garbage instead of failing. */
-static int payload_base(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t at_phdr,
+static int payload_base(const ld_phdr* phdr, uint32_t phnum, uint64_t at_phdr,
                         const uint64_t* at_base, uint64_t* out) {
     for (uint32_t i = 0; i < phnum; ++i) {
         if (phdr[i].p_type == PT_PHDR) {
@@ -3250,11 +3262,11 @@ static int payload_base(const Elf64_Phdr* phdr, uint32_t phnum, uint64_t at_phdr
 }
 
 static int interpreter_module(uint64_t base) {
-    const Elf64_Ehdr* header = (const Elf64_Ehdr*) (uintptr_t) base;
+    const ld_ehdr* header = (const ld_ehdr*) (uintptr_t) base;
 
     if (header->e_ident[0] != 0x7f || header->e_ident[1] != 'E' ||
         header->e_ident[2] != 'L' || header->e_ident[3] != 'F' ||
-        header->e_phentsize != sizeof(Elf64_Phdr) || header->e_phnum == 0)
+        header->e_phentsize != sizeof(ld_phdr) || header->e_phnum == 0)
         return -1;
 
     if (g_module_count == LD_MAX_MODULES)
@@ -3262,7 +3274,7 @@ static int interpreter_module(uint64_t base) {
 
     ld_module* module = &g_modules[g_module_count];
 
-    const Elf64_Phdr* phdr = (const Elf64_Phdr*) (uintptr_t) (base + header->e_phoff);
+    const ld_phdr* phdr = (const ld_phdr*) (uintptr_t) (base + header->e_phoff);
 
     if (module_init(module, base, phdr, header->e_phnum) != 0)
         return -1;
@@ -3289,11 +3301,11 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
     const uint64_t* at_base  = auxv_value(sp, AT_BASE);
 
     if (at_phdr == 0 || at_phnum == 0 || at_phent == 0 || at_entry == 0 ||
-        *at_phent != sizeof(Elf64_Phdr) || *at_phnum == 0)
+        *at_phent != sizeof(ld_phdr) || *at_phnum == 0)
         astia_exit(110);
 
-    const Elf64_Phdr* phdr  = (const Elf64_Phdr*) (uintptr_t) *at_phdr;
-    const uint32_t    phnum = (uint32_t) *at_phnum;
+    const ld_phdr* phdr  = (const ld_phdr*) (uintptr_t) *at_phdr;
+    const uint32_t phnum = (uint32_t) *at_phnum;
 
     const uint64_t* at_tls_base  = auxv_value(sp, AT_ASTIA_TLS_BASE);
     const uint64_t* at_tls_tp    = auxv_value(sp, AT_ASTIA_TLS_TP);
@@ -3322,7 +3334,7 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
        bases deduplicates diamond dependencies without a name list. */
     for (int module = 0; module < g_module_count; ++module) {
         for (uint64_t dynamic_index = 0;; ++dynamic_index) {
-            const Elf64_Dyn* entry = dynamic_entry(&g_modules[module], dynamic_index);
+            const ld_dyn* entry = dynamic_entry(&g_modules[module], dynamic_index);
             if (entry == 0)
                 break;
 
@@ -3364,7 +3376,7 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
 
             ld_module* loaded = &g_modules[g_module_count];
 
-            if (module_init(loaded, info.base, (const Elf64_Phdr*) (uintptr_t) info.phdr,
+            if (module_init(loaded, info.base, (const ld_phdr*) (uintptr_t) info.phdr,
                             info.phnum) != 0) {
                 ld_report("init", path, 0, -1);
                 astia_exit(127);
@@ -3376,7 +3388,7 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
             loaded->refcount  = 1;
             loaded->in_global = 1;
             loaded->span      = info.span;
-            loaded->phdr      = (const Elf64_Phdr*) (uintptr_t) info.phdr;
+            loaded->phdr      = (const ld_phdr*) (uintptr_t) info.phdr;
             loaded->phnum     = info.phnum;
 
             set_module_name(loaded, path);

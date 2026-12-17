@@ -25,6 +25,8 @@ target_include_directories(ld_astia PRIVATE
 
 if (ASTIA_DL_ARCH STREQUAL "aarch64")
     set(_astia_dl_arch_flags -mno-outline-atomics -mstrict-align)
+elseif (ASTIA_DL_ARCH STREQUAL "i686")
+    set(_astia_dl_arch_flags -mstackrealign)
 else ()
     set(_astia_dl_arch_flags -mno-red-zone)
 endif ()
