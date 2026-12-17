@@ -988,7 +988,10 @@ static int module_init(ld_module* module, uint64_t base, const ld_phdr* phdr,
 
         const uint64_t buckets = module->gnu_hash[0];
         const uint64_t bloom   = module->gnu_hash[2];
-        const uint64_t prefix  = 4 + bloom * 2 + buckets;
+        /* Bloom filter entries are Elf_Addr-sized words: two 32-bit words
+           each on ELF64, one on ELF32. */
+        const uint64_t bloom_words = sizeof(ld_addr) / sizeof(uint32_t);
+        const uint64_t prefix      = 4 + bloom * bloom_words + buckets;
 
         if (prefix > UINT64_MAX / sizeof(uint32_t) ||
             !load_range_valid(phdr, phnum, gnu_offset, prefix * sizeof(uint32_t), PF_R))
@@ -1006,8 +1009,8 @@ static int module_init(ld_module* module, uint64_t base, const ld_phdr* phdr,
        hash alone cannot count undefined imports (they are not hashed), so
        fall back to the .dynsym/.dynstr adjacency when it holds. */
     ld_symcount_input symbols = {
-        .symtab       = symtab_offset,
-        .strtab       = strtab_offset,
+        .symtab       = base + symtab_offset,
+        .strtab       = base + strtab_offset,
         .symtab_bytes = symtab_end - symtab_offset,
         .hash         = module->hash,
         .hash_bytes   = hash_bytes,
@@ -1627,6 +1630,43 @@ static int relocation_target_valid(const ld_module* module, uint64_t offset,
     return load_range_valid(module->phdr, module->phnum, offset, size, PF_R | PF_W);
 }
 
+/* Idempotently bias one RELATIVE slot.  The kernel applies DT_RELA RELATIVE
+   entries when it maps an image, but ELF32 REL entries carry their addend in
+   the slot and are not applied there, so the loader has to fill them in.
+   A slot already pointing into the image is left alone, which keeps a second
+   pass (or a kernel that did apply them) harmless. */
+static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
+                                   const ld_reloc* entry) {
+    if (entry->r_offset > UINT64_MAX - base)
+        return;
+
+    uintptr_t*     slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
+    const uint64_t raw  = (uint64_t) *slot;
+
+    if (raw >= base && raw - base < vaddr_end)
+        return;
+
+    *slot = (uintptr_t) (base + ld_reloc_addend(entry, slot));
+}
+
+static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_reloc* rel,
+                                 uint64_t bytes) {
+    if (rel == 0 || vaddr_end == 0 || bytes < sizeof(ld_reloc))
+        return;
+
+    const uint64_t entries = bytes / sizeof(ld_reloc);
+
+    for (uint64_t i = 0; i < entries; ++i) {
+        const ld_reloc* entry = &rel[i];
+
+        if (LD_R_TYPE(entry->r_info) != LD_R_RELATIVE || entry->r_offset > vaddr_end ||
+            vaddr_end - entry->r_offset < sizeof(uintptr_t))
+            continue;
+
+        relocate_relative_slot(base, vaddr_end, entry);
+    }
+}
+
 static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t bytes,
                       int skip_jump_slots, uint64_t* pending) {
     if (rela == 0 || bytes == 0)
@@ -1686,8 +1726,16 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
         }
 
         if (type == LD_R_RELATIVE) {
-            // The kernel applied RELATIVE relocations when it mapped the
-            // image; writing them again can fault on a read-only PT_LOAD.
+            // Already biased by the kernel on ELF64 (DT_RELA); ELF32 REL
+            // entries still hold their addend and are filled in here.  The
+            // target can be read-only once the kernel has applied it, so only
+            // the readable range is required.
+            if (!load_range_valid(module->phdr, module->phnum, entry->r_offset,
+                                  sizeof(uintptr_t), PF_R))
+                return 2;
+
+            relocate_relative_slot(module->base, module->vaddr_end, entry);
+
             continue;
         }
 
@@ -3315,12 +3363,74 @@ static int interpreter_module(uint64_t base) {
     return 0;
 }
 
+/* The interpreter runs before any library is loaded, so its own RELATIVE
+   relocations must be applied here: the kernel fills in DT_RELA (ELF64) at
+   map time, but ELF32 REL entries carry their addend in the slot and are not
+   applied there.  apply_relative_range is idempotent, so a kernel that did
+   apply them is harmless. */
+static void self_relocate(uint64_t base) {
+    const ld_ehdr* header = (const ld_ehdr*) (uintptr_t) base;
+
+    if (header->e_ident[0] != 0x7f || header->e_ident[1] != 'E' ||
+        header->e_ident[2] != 'L' || header->e_ident[3] != 'F' ||
+        header->e_phentsize != sizeof(ld_phdr) || header->e_phnum == 0)
+        return;
+
+    const ld_phdr* phdr = (const ld_phdr*) (uintptr_t) (base + header->e_phoff);
+
+    uint64_t      vaddr_end    = 0;
+    const ld_dyn* dynamic      = 0;
+    uint64_t      dynamic_size = 0;
+
+    for (uint32_t i = 0; i < header->e_phnum; ++i) {
+        if (phdr[i].p_type == PT_LOAD && phdr[i].p_vaddr + phdr[i].p_memsz > vaddr_end)
+            vaddr_end = phdr[i].p_vaddr + phdr[i].p_memsz;
+
+        if (phdr[i].p_type == PT_DYNAMIC) {
+            dynamic      = (const ld_dyn*) (uintptr_t) (base + phdr[i].p_vaddr);
+            dynamic_size = phdr[i].p_filesz;
+        }
+    }
+
+    if (dynamic == 0 || dynamic_size < sizeof(ld_dyn))
+        return;
+
+    uint64_t rel = 0, relsz = 0, rela = 0, relasz = 0;
+
+    for (uint64_t i = 0; i < dynamic_size / sizeof(ld_dyn); ++i) {
+        const ld_dyn* entry = &dynamic[i];
+
+        if (entry->d_tag == DT_NULL)
+            break;
+
+        if (entry->d_tag == DT_REL)
+            rel = entry->d_val;
+        else if (entry->d_tag == DT_RELSZ)
+            relsz = entry->d_val;
+        else if (entry->d_tag == DT_RELA)
+            rela = entry->d_val;
+        else if (entry->d_tag == DT_RELASZ)
+            relasz = entry->d_val;
+    }
+
+    if (rel != 0 && relsz != 0)
+        apply_relative_range(base, vaddr_end, (const ld_reloc*) (uintptr_t) (base + rel),
+                             relsz);
+
+    if (rela != 0 && relasz != 0)
+        apply_relative_range(base, vaddr_end, (const ld_reloc*) (uintptr_t) (base + rela),
+                             relasz);
+}
+
 __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
     const uintptr_t* at_phdr  = auxv_value(sp, AT_PHDR);
     const uintptr_t* at_phnum = auxv_value(sp, AT_PHNUM);
     const uintptr_t* at_phent = auxv_value(sp, AT_PHENT);
     const uintptr_t* at_entry = auxv_value(sp, AT_ENTRY);
     const uintptr_t* at_base  = auxv_value(sp, AT_BASE);
+
+    if (at_base != 0 && *at_base != 0)
+        self_relocate(*at_base);
 
     if (at_phdr == 0 || at_phnum == 0 || at_phent == 0 || at_entry == 0 ||
         *at_phent != sizeof(ld_phdr) || *at_phnum == 0)
@@ -3380,7 +3490,10 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
 
             ld_close(fd);
 
-            if (mapped < 0)
+            /* On ILP32 the load bias is a high user address (0x8..-0xbff...)
+               and reads back as a negative long, so only the small negative
+               errno range is a failure; success fills info.base. */
+            if (info.base == 0 && mapped < 0 && mapped > -4096)
                 astia_exit(114);
 
             int seen = 0;
@@ -3443,11 +3556,12 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
 
         int lazy = g_modules[module].lazy;
 
-#if defined(__aarch64__) || defined(__arm__) || defined(__mips__)
-        /* No AArch64/ARMv7/MIPS lazy PLT stub yet: resolve every JUMP_SLOT eagerly.
-           The AArch64 PLT passes its symbol slot on the stack, which this
-           resolver does not decode, and the ARMv7 lazy entry is a trap, so
-           eager binding keeps calls working. */
+#if defined(__aarch64__) || defined(__arm__) || defined(__mips__) || defined(__i386__)
+        /* No AArch64/ARMv7/MIPS/i386 lazy PLT stub yet: resolve every JUMP_SLOT
+           eagerly.  The AArch64 PLT passes its symbol slot on the stack, which
+           this resolver does not decode, the ARMv7 lazy entry is a trap, and
+           the i686 entry is a deliberate ud2, so eager binding keeps calls
+           working. */
         lazy = 0;
 #endif
 
