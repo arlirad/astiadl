@@ -50,10 +50,10 @@ static int gnu_count(const uint32_t* hash, uint64_t bytes, uint32_t* count) {
 }
 
 int ld_symbol_count(const ld_symcount_input* input, uint32_t* count) {
-    if (input->symtab_bytes < sizeof(Elf64_Sym))
+    if (input->symtab_bytes < sizeof(ld_sym))
         return -1;
 
-    const uint64_t capacity = input->symtab_bytes / sizeof(Elf64_Sym);
+    const uint64_t capacity = input->symtab_bytes / sizeof(ld_sym);
     uint32_t       symbols  = 0;
 
     if (input->hash != 0) {
@@ -72,14 +72,14 @@ int ld_symbol_count(const ld_symcount_input* input, uint32_t* count) {
     if (input->hash == 0 && input->strtab > input->symtab) {
         const uint64_t span = input->strtab - input->symtab;
 
-        if (span < (uint64_t) symbols * sizeof(Elf64_Sym))
+        if (span < (uint64_t) symbols * sizeof(ld_sym))
             return -1;
 
-        if (span % sizeof(Elf64_Sym) == 0) {
-            const uint64_t adjacent = span / sizeof(Elf64_Sym);
+        if (span % sizeof(ld_sym) == 0) {
+            const uint64_t adjacent = span / sizeof(ld_sym);
             if (adjacent > symbols) {
                 if (adjacent > capacity ||
-                    input->symtab + adjacent * sizeof(Elf64_Sym) != input->strtab)
+                    input->symtab + adjacent * sizeof(ld_sym) != input->strtab)
                     return -1;
 
                 symbols = (uint32_t) adjacent;

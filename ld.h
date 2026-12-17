@@ -3,16 +3,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The ELF64 subset the linker needs.  Deliberately not <elf.h>: this runs
- * freestanding, and the layout is the ABI, not the host's headers. */
+/* The ELF subset the linker needs, for either class.  Deliberately not
+ * <elf.h>: this runs freestanding, and the layout is the ABI, not the host's
+ * headers.  Address-sized fields are uintptr_t, so the same definitions are
+ * the ELF64 layout on 64-bit targets and the ELF32 layout on 32-bit ones. */
+typedef uintptr_t ld_addr;
+
 typedef struct {
     unsigned char e_ident[16];
     uint16_t      e_type;
     uint16_t      e_machine;
     uint32_t      e_version;
-    uint64_t      e_entry;
-    uint64_t      e_phoff;
-    uint64_t      e_shoff;
+    ld_addr       e_entry;
+    ld_addr       e_phoff;
+    ld_addr       e_shoff;
     uint32_t      e_flags;
     uint16_t      e_ehsize;
     uint16_t      e_phentsize;
@@ -20,46 +24,58 @@ typedef struct {
     uint16_t      e_shentsize;
     uint16_t      e_shnum;
     uint16_t      e_shstrndx;
-} Elf64_Ehdr;
+} ld_ehdr;
 
 typedef struct {
     uint32_t p_type;
     uint32_t p_flags;
-    uint64_t p_offset;
-    uint64_t p_vaddr;
-    uint64_t p_paddr;
-    uint64_t p_filesz;
-    uint64_t p_memsz;
-    uint64_t p_align;
-} Elf64_Phdr;
+    ld_addr  p_offset;
+    ld_addr  p_vaddr;
+    ld_addr  p_paddr;
+    ld_addr  p_filesz;
+    ld_addr  p_memsz;
+    ld_addr  p_align;
+} ld_phdr;
 
 typedef struct {
-    int64_t  d_tag;
-    uint64_t d_val;
-} Elf64_Dyn;
+    intptr_t d_tag;
+    ld_addr  d_val;
+} ld_dyn;
 
 typedef struct {
     uint32_t st_name;
     uint8_t  st_info;
     uint8_t  st_other;
     uint16_t st_shndx;
-    uint64_t st_value;
-    uint64_t st_size;
-} Elf64_Sym;
+    ld_addr  st_value;
+    ld_addr  st_size;
+} ld_sym;
 
+/* Legacy ELF64-era names kept for the kernel integration tests
+ * (dl_symcount_test, dl_unload_host); class-neutral code should use the
+ * ld_ names. */
+typedef ld_dyn  Elf64_Dyn;
+typedef ld_phdr Elf64_Phdr;
+typedef ld_sym  Elf64_Sym;
+
+/* ELF64 calls it Rela and carries the addend; ELF32's Rel stores the addend
+ * at the relocated word instead. */
 typedef struct {
-    uint64_t r_offset;
-    uint64_t r_info;
-    int64_t  r_addend;
-} Elf64_Rela;
+    ld_addr r_offset;
+    ld_addr r_info;
+#if UINTPTR_MAX == UINT64_MAX
+    int64_t r_addend;
+#endif
+} ld_reloc;
 
+/* The versioning structures have the same layout in both classes. */
 typedef struct {
     uint16_t vn_version;
     uint16_t vn_cnt;
     uint32_t vn_file;
     uint32_t vn_aux;
     uint32_t vn_next;
-} Elf64_Verneed;
+} ld_verneed;
 
 typedef struct {
     uint32_t vna_hash;
@@ -67,7 +83,7 @@ typedef struct {
     uint16_t vna_other;
     uint32_t vna_name;
     uint32_t vna_next;
-} Elf64_Vernaux;
+} ld_vernaux;
 
 typedef struct {
     uint16_t vd_version;
@@ -77,12 +93,33 @@ typedef struct {
     uint32_t vd_hash;
     uint32_t vd_aux;
     uint32_t vd_next;
-} Elf64_Verdef;
+} ld_verdef;
 
 typedef struct {
     uint32_t vda_name;
     uint32_t vda_next;
-} Elf64_Verdaux;
+} ld_verdaux;
+
+#if UINTPTR_MAX == UINT64_MAX
+#define LD_R_SYM(info) ((uint32_t) ((info) >> 32))
+#define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffffffffu))
+#else
+#define LD_R_SYM(info) ((uint32_t) ((info) >> 8))
+#define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffu))
+#endif
+
+/* The addend of ENTRY, given the relocation target (where). */
+static inline uint64_t ld_reloc_addend(const ld_reloc* entry, const void* where) {
+#if UINTPTR_MAX == UINT64_MAX
+    (void) where;
+
+    return (uint64_t) entry->r_addend;
+#else
+    (void) entry;
+
+    return (uint64_t) * (const uintptr_t*) where;
+#endif
+}
 
 enum {
     PT_LOAD      = 1,
@@ -108,6 +145,9 @@ enum {
     DT_RELA         = 7,
     DT_RELASZ       = 8,
     DT_RELAENT      = 9,
+    DT_REL          = 17,
+    DT_RELSZ        = 18,
+    DT_RELENT       = 19,
     DT_STRSZ        = 10,
     DT_SYMENT       = 11,
     DT_SONAME       = 14,
@@ -166,42 +206,42 @@ enum {
 typedef struct {
     uint64_t base;
     /* Absolute executable PT_LOAD bounds; vaddr_end is bias-relative. */
-    uint64_t             text_start;
-    uint64_t             text_end;
-    uint64_t             vaddr_end;
-    const Elf64_Phdr*    phdr;
-    uint32_t             phnum;
-    uint64_t             span;
-    const Elf64_Dyn*     dynamic_section;
-    uint64_t             dynamic_size;
-    const char*          strtab;
-    uint64_t             strtab_size;
-    const Elf64_Sym*     symtab;
-    const uint32_t*      hash;     /* DT_HASH, when present */
-    const uint32_t*      gnu_hash; /* DT_GNU_HASH, when present */
-    const char*          soname;
-    const uint16_t*      versym;  /* DT_VERSYM, when present */
-    const Elf64_Verneed* verneed; /* DT_VERNEED, when present */
-    uint32_t             verneednum;
-    const Elf64_Verdef*  verdef; /* DT_VERDEF, when present */
-    uint32_t             verdefnum;
-    const Elf64_Rela*    rela;
-    uint64_t             rela_size;
-    const Elf64_Rela*    jmprel;
-    uint64_t             pltrel_size;
-    uint64_t             pltrel_count;
-    uint64_t             pltrel;
-    uint64_t*            pltgot;
-    uint64_t             pending_plt;
-    int                  lazy;
-    uint64_t             init;
-    const uint64_t*      init_array;
-    uint64_t             init_array_size;
-    uint64_t             fini;
-    const uint64_t*      fini_array;
-    uint64_t             fini_array_size;
-    uint32_t             symbol_count;
-    uint32_t             id;
+    uint64_t          text_start;
+    uint64_t          text_end;
+    uint64_t          vaddr_end;
+    const ld_phdr*    phdr;
+    uint32_t          phnum;
+    uint64_t          span;
+    const ld_dyn*     dynamic_section;
+    uint64_t          dynamic_size;
+    const char*       strtab;
+    uint64_t          strtab_size;
+    const ld_sym*     symtab;
+    const uint32_t*   hash;     /* DT_HASH, when present */
+    const uint32_t*   gnu_hash; /* DT_GNU_HASH, when present */
+    const char*       soname;
+    const uint16_t*   versym;  /* DT_VERSYM, when present */
+    const ld_verneed* verneed; /* DT_VERNEED, when present */
+    uint32_t          verneednum;
+    const ld_verdef*  verdef; /* DT_VERDEF, when present */
+    uint32_t          verdefnum;
+    const ld_reloc*   rela;
+    uint64_t          rela_size;
+    const ld_reloc*   jmprel;
+    uint64_t          pltrel_size;
+    uint64_t          pltrel_count;
+    uint64_t          pltrel;
+    ld_addr*          pltgot;
+    uint64_t          pending_plt;
+    int               lazy;
+    ld_addr           init;
+    const ld_addr*    init_array;
+    uint64_t          init_array_size;
+    ld_addr           fini;
+    const ld_addr*    fini_array;
+    uint64_t          fini_array_size;
+    uint32_t          symbol_count;
+    uint32_t          id;
     /* PT_TLS template and the static-TLS offset assigned to this module. */
     uint64_t tls_vaddr;
     uint64_t tls_filesz;
