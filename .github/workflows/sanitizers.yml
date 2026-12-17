@@ -70,7 +70,8 @@ jobs:
           cmake --build build-asan-ubsan --parallel 4 --target \
             astia_dl_test astia_dl_symcount_test astia_dl_mode_test \
             astia_dl_unload_test astia_dl_iterate_phdr_test \
-            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test
+            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test \
+            astia_dl_address_space_test
 
       - name: Test
         env:
@@ -134,7 +135,8 @@ jobs:
           cmake --build build-tsan --parallel 4 --target \
             astia_dl_test astia_dl_symcount_test astia_dl_mode_test \
             astia_dl_unload_test astia_dl_iterate_phdr_test \
-            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test
+            astia_dl_image_bounds_test astia_dl_error_test astia_dl_aio_wait_test \
+            astia_dl_address_space_test
 
       - name: Test
         env:

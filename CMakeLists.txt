@@ -47,6 +47,20 @@ elseif (ASTIA_DL_ARCH STREQUAL "armv7")
                     "-L${_astia_dl_arm_libgcc_dir}" gcc)
         endif ()
     endif ()
+elseif (ASTIA_DL_ARCH STREQUAL "mips64")
+    set(_astia_dl_arch_flags -mabi=64 -march=mips64r2 -mbig-endian)
+    # The linker emits no dynamic relocations for local GOT slots, so the
+    # interpreter relocates its own GOT at startup: reserve REL32 entries,
+    # retarget them at the slots that need the bias, and apply DT_REL in
+    # start.S (see arch/mips64/patch_got.py).
+    target_sources(ld_astia PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/arch/mips64/got_reloc_slots.S)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_custom_command(TARGET ld_astia POST_BUILD
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/arch/mips64/patch_got.py
+                    $<TARGET_FILE:ld_astia>
+            COMMENT "Retargeting reserved REL32 entries at the GOT")
 else ()
     set(_astia_dl_arch_flags -mno-red-zone)
 endif ()
