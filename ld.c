@@ -94,7 +94,7 @@ __attribute__((visibility("hidden"))) void* memcpy(void* dest, const void* sourc
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__)
     unsigned char*       out = (unsigned char*) dest;
     const unsigned char* in  = (const unsigned char*) source;
 
@@ -112,7 +112,7 @@ __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__)
     unsigned char* out = (unsigned char*) dest;
 
     for (unsigned long i = 0; i < size; ++i) {
@@ -1910,7 +1910,7 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
 
     /* Not signal-reentrant: a handler that lazily binds here would spin. */
     while (__atomic_exchange_n(&g_lazy_lock, 1, __ATOMIC_ACQUIRE) != 0) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__arm__)
         __asm__ volatile("yield");
 #elif defined(__sparc__)
         __asm__ volatile("nop");
@@ -2151,6 +2151,8 @@ static uint64_t ld_thread_pointer(void) {
     __asm__ volatile("mov %%g7, %0" : "=r"(tp32) : : "memory");
 
     tp = tp32;
+#elif defined(__arm__)
+    __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(tp) : : "memory");
 #elif defined(__i386__)
     __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
 #else
@@ -3431,10 +3433,11 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
 
         int lazy = g_modules[module].lazy;
 
-#if defined(__aarch64__)
-        /* No AArch64 lazy PLT stub yet: resolve every JUMP_SLOT eagerly.
+#if defined(__aarch64__) || defined(__arm__)
+        /* No AArch64/ARMv7 lazy PLT stub yet: resolve every JUMP_SLOT eagerly.
            The AArch64 PLT passes its symbol slot on the stack, which this
-           resolver does not decode, so eager binding keeps calls working. */
+           resolver does not decode, and the ARMv7 lazy entry is a trap, so
+           eager binding keeps calls working. */
         lazy = 0;
 #endif
 
