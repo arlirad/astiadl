@@ -57,9 +57,51 @@ ld_start:
      daddiu $2, $2, 16
     ld      $5, -8($2)
 
-6:  move    $4, $sp
+    /*
+     * Relocate the loader's own GOT: every REL32 entry gets the load bias
+     * added.  patch_got.py retargets the reserved entries at exactly the
+     * GOT slots that hold link-time symbol addresses, and the remaining
+     * entries (like .data.rel.ro pointers) are genuine relative relocations
+     * nothing else will apply to the interpreter itself.
+     */
+6:  ld      $3, %got(_DYNAMIC)($gp)
+    daddu   $3, $3, $5          # _DYNAMIC run-time address
+    move    $6, $zero          # DT_REL
+    move    $7, $zero          # DT_RELSZ
+
+7:  ld      $8, 0($3)
+    beqz    $8, 8f
+     nop
+    daddiu  $9, $8, -17         # DT_REL
+    bnez    $9, 9f
+     nop
+    ld      $6, 8($3)
+    daddu   $6, $6, $5
+9:  daddiu  $9, $8, -18         # DT_RELSZ
+    bnez    $9, 10f
+     nop
+    ld      $7, 8($3)
+10: b       7b
+     daddiu $3, $3, 16
+8:  beqz    $6, 12f
+     nop
+    daddu   $7, $7, $6          # end of the table
+11: beq     $6, $7, 12f
+     nop
+    ld      $8, 8($6)          # r_info
+    andi    $8, $8, 0xff       # relocation type
+    daddiu  $8, $8, -3         # R_MIPS_REL32
+    bnez    $8, 13f
+     nop
+    ld      $9, 0($6)          # r_offset
+    daddu   $9, $9, $5
+    ld      $10, 0($9)
+    daddu   $10, $10, $5
+    sd      $10, 0($9)
+13: b       11b
+     daddiu $6, $6, 16
+12: move    $4, $sp
     ld      $25, %call16(ld_main)($gp)
-    daddu   $25, $25, $5
     jalr    $25
      nop
     jr      $2
