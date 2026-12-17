@@ -2147,7 +2147,9 @@ static uint64_t ld_thread_pointer(void) {
     /* Variant I: the thread pointer lives in %g7.  Read it as 32 bits and
      * zero-extend, the upper half of the 64-bit value is not meaningful. */
     uint32_t tp32;
+
     __asm__ volatile("mov %%g7, %0" : "=r"(tp32) : : "memory");
+
     tp = tp32;
 #elif defined(__i386__)
     __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
