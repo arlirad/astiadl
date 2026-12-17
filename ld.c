@@ -94,7 +94,7 @@ __attribute__((visibility("hidden"))) void* memcpy(void* dest, const void* sourc
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__sparc__)
     unsigned char*       out = (unsigned char*) dest;
     const unsigned char* in  = (const unsigned char*) source;
 
@@ -112,7 +112,7 @@ __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__sparc__)
     unsigned char* out = (unsigned char*) dest;
 
     for (unsigned long i = 0; i < size; ++i) {
@@ -1912,6 +1912,8 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
     while (__atomic_exchange_n(&g_lazy_lock, 1, __ATOMIC_ACQUIRE) != 0) {
 #if defined(__aarch64__)
         __asm__ volatile("yield");
+#elif defined(__sparc__)
+        __asm__ volatile("nop");
 #else
         __asm__ volatile("pause");
 #endif
@@ -2141,6 +2143,12 @@ static uint64_t ld_thread_pointer(void) {
 
 #if defined(__aarch64__)
     __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp) : : "memory");
+#elif defined(__sparc__)
+    /* Variant I: the thread pointer lives in %g7.  Read it as 32 bits and
+     * zero-extend, the upper half of the 64-bit value is not meaningful. */
+    uint32_t tp32;
+    __asm__ volatile("mov %%g7, %0" : "=r"(tp32) : : "memory");
+    tp = tp32;
 #elif defined(__i386__)
     __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
 #else
