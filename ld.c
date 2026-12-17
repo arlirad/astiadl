@@ -3237,8 +3237,12 @@ __astia_dl_iterate_phdr(int (*callback)(struct dl_phdr_info*, size_t, void*),
 /* Startup                                                             */
 /* ------------------------------------------------------------------ */
 
-static uint64_t* auxv_value(uint64_t* sp, int64_t tag) {
-    uint64_t* cursor = sp + 1 + sp[0] + 1; /* argc, argv[], NULL */
+/* The initial stack is an array of native words: uintptr_t, not uint64_t.
+ * On an LP64 machine the two are identical, but on ILP32 (armv7, i686,
+ * mips, sparc) a uint64_t walk is 4 bytes off per slot and reads past the
+ * stack top. */
+static uintptr_t* auxv_value(uintptr_t* sp, int64_t tag) {
+    uintptr_t* cursor = sp + 1 + sp[0] + 1; /* argc, argv[], NULL */
 
     while (*cursor != 0) {
         ++cursor;
@@ -3261,7 +3265,7 @@ static uint64_t* auxv_value(uint64_t* sp, int64_t tag) {
    kernel recorded in auxv; without either, refuse to guess: a wrong bias
    turns every symbol into garbage instead of failing. */
 static int payload_base(const ld_phdr* phdr, uint32_t phnum, uint64_t at_phdr,
-                        const uint64_t* at_base, uint64_t* out) {
+                        const uintptr_t* at_base, uint64_t* out) {
     for (uint32_t i = 0; i < phnum; ++i) {
         if (phdr[i].p_type == PT_PHDR) {
             *out = at_phdr - phdr[i].p_vaddr;
@@ -3311,29 +3315,29 @@ static int interpreter_module(uint64_t base) {
     return 0;
 }
 
-__attribute__((visibility("hidden"))) uint64_t ld_main(uint64_t* sp) {
-    const uint64_t* at_phdr  = auxv_value(sp, AT_PHDR);
-    const uint64_t* at_phnum = auxv_value(sp, AT_PHNUM);
-    const uint64_t* at_phent = auxv_value(sp, AT_PHENT);
-    const uint64_t* at_entry = auxv_value(sp, AT_ENTRY);
-    const uint64_t* at_base  = auxv_value(sp, AT_BASE);
+__attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
+    const uintptr_t* at_phdr  = auxv_value(sp, AT_PHDR);
+    const uintptr_t* at_phnum = auxv_value(sp, AT_PHNUM);
+    const uintptr_t* at_phent = auxv_value(sp, AT_PHENT);
+    const uintptr_t* at_entry = auxv_value(sp, AT_ENTRY);
+    const uintptr_t* at_base  = auxv_value(sp, AT_BASE);
 
     if (at_phdr == 0 || at_phnum == 0 || at_phent == 0 || at_entry == 0 ||
         *at_phent != sizeof(ld_phdr) || *at_phnum == 0)
         astia_exit(110);
 
-    const ld_phdr* phdr  = (const ld_phdr*) (uintptr_t) *at_phdr;
+    const ld_phdr* phdr  = (const ld_phdr*) *at_phdr;
     const uint32_t phnum = (uint32_t) *at_phnum;
 
-    const uint64_t* at_tls_base  = auxv_value(sp, AT_ASTIA_TLS_BASE);
-    const uint64_t* at_tls_tp    = auxv_value(sp, AT_ASTIA_TLS_TP);
-    const uint64_t* at_tls_limit = auxv_value(sp, AT_ASTIA_TLS_LIMIT);
-    const uint64_t  tls_base     = at_tls_base != 0 ? *at_tls_base : 0;
-    const uint64_t  tls_tp       = at_tls_tp != 0 ? *at_tls_tp : 0;
-    const uint64_t  tls_limit    = at_tls_limit != 0 ? *at_tls_limit : 0;
+    const uintptr_t* at_tls_base  = auxv_value(sp, AT_ASTIA_TLS_BASE);
+    const uintptr_t* at_tls_tp    = auxv_value(sp, AT_ASTIA_TLS_TP);
+    const uintptr_t* at_tls_limit = auxv_value(sp, AT_ASTIA_TLS_LIMIT);
+    const uint64_t   tls_base     = at_tls_base != 0 ? (uint64_t) *at_tls_base : 0;
+    const uint64_t   tls_tp       = at_tls_tp != 0 ? (uint64_t) *at_tls_tp : 0;
+    const uint64_t   tls_limit    = at_tls_limit != 0 ? (uint64_t) *at_tls_limit : 0;
 
-    const uint64_t* at_payload_base = auxv_value(sp, AT_ASTIA_PAYLOAD_BASE);
-    uint64_t        base            = 0;
+    const uintptr_t* at_payload_base = auxv_value(sp, AT_ASTIA_PAYLOAD_BASE);
+    uint64_t         base            = 0;
 
     if (payload_base(phdr, phnum, *at_phdr, at_payload_base, &base) != 0)
         astia_exit(115);
