@@ -11,6 +11,9 @@ added -- so start.S can apply DT_REL before entering ld_main.  Leftover
 reserved entries become R_MIPS_NONE and are ignored.
 
 Run as a post-link step on the interpreter; it edits the ELF in place.
+The interpreter must NOT be stripped before this step: the GOT slots that
+need the load bias are identified by matching their values against defined
+symbol addresses from .symtab.
 """
 
 import sys
@@ -84,9 +87,9 @@ def main(argv):
         for index, entry in enumerate(reserved):
             if index < len(targets):
                 rel_data[entry : entry + 8] = targets[index].to_bytes(8, "big")
-                rel_data[entry + 8 : entry + 16] = (3).to_bytes(16, "big")
+                rel_data[entry + 8 : entry + 16] = (3).to_bytes(8, "big")
             else:
-                rel_data[entry + 8 : entry + 16] = (0).to_bytes(16, "big")
+                rel_data[entry + 8 : entry + 16] = (0).to_bytes(8, "big")
 
         stream.seek(rel_offset)
         stream.write(rel_data)

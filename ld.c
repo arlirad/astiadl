@@ -2153,7 +2153,7 @@ static uint64_t ld_thread_pointer(void) {
     tp = tp32;
 #elif defined(__arm__)
     __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(tp) : : "memory");
-#elif defined(__mips64)
+#elif defined(__mips64) || defined(__mips64__)
     /* Variant I: the thread pointer is the UserLocal coprocessor register.
      * N64 keeps the full 64-bit value; only the 32-bit ports are limited to
      * the low word. */

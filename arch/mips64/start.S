@@ -104,6 +104,8 @@ ld_start:
     ld      $25, %call16(ld_main)($gp)
     jalr    $25
      nop
+    /* ld_main does not return in practice (it exits through a syscall);
+     * keep the transfer anyway so a future returning entry has a path. */
     jr      $2
      nop
     .end ld_start
