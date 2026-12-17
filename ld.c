@@ -1667,6 +1667,93 @@ static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_rel
     }
 }
 
+/* The kernel's PROT_* bits from an ELF segment's PF_* flags.  The two
+   vocabularies deliberately use different bit orders. */
+static uint32_t protection_from_flags(uint32_t flags) {
+    uint32_t protection = PROT_READ;
+
+    if ((flags & PF_W) != 0)
+        protection |= PROT_WRITE;
+
+    if ((flags & PF_X) != 0)
+        protection |= PROT_EXEC;
+
+    return protection;
+}
+
+/* A TEXTREL image patches its own read-only text.  Locate the PT_LOAD that
+   holds [offset, offset+size), make the covering pages writable and report
+   the slot to patch, the page range and the protection to restore. */
+static int text_patch_begin(const ld_module* module, uint64_t offset, uint64_t size,
+                            uintptr_t** slot, uint64_t* page, uint64_t* length,
+                            uint32_t* restore) {
+    if (offset > UINT64_MAX - module->base)
+        return -1;
+
+    const uint64_t address = module->base + offset;
+
+    for (uint32_t i = 0; i < module->phnum; ++i) {
+        const ld_phdr* ph = &module->phdr[i];
+
+        if (ph->p_type != PT_LOAD || address < module->base + ph->p_vaddr)
+            continue;
+
+        const uint64_t within = address - (module->base + ph->p_vaddr);
+
+        if (within >= ph->p_memsz)
+            continue;
+
+        /* Writable targets are the normal path; only readable non-writable
+           text needs the temporary mapping. */
+        if ((ph->p_flags & PF_W) != 0 || (ph->p_flags & PF_R) == 0 ||
+            size > ph->p_memsz - within)
+            return -1;
+
+        const uint64_t page_size = 4096;
+        const uint64_t start     = address & ~(page_size - 1);
+        const uint64_t end       = (address + size + page_size - 1) & ~(page_size - 1);
+
+        *slot    = (uintptr_t*) (uintptr_t) address;
+        *page    = start;
+        *length  = end - start;
+        *restore = protection_from_flags(ph->p_flags);
+
+        return astia_mprotect((void*) (uintptr_t) start, end - start,
+                              PROT_READ | PROT_WRITE) == 0
+                   ? 0
+                   : -1;
+    }
+
+    return -1;
+}
+
+/* Apply one text relocation with the page writable only for the store, then
+   restore the segment's protection.  A failure to restore is an error: the
+   text must never stay writable. */
+static int apply_text_relocation(const ld_module* module, const ld_reloc* entry) {
+    uintptr_t* slot    = 0;
+    uint64_t   page    = 0;
+    uint64_t   length  = 0;
+    uint32_t   restore = 0;
+
+    if (text_patch_begin(module, entry->r_offset, sizeof(uintptr_t), &slot, &page,
+                         &length, &restore) != 0)
+        return 2;
+
+    uint64_t value = 0;
+
+    const int status = bind_symbol(module, LD_R_SYM(entry->r_info),
+                                   ld_reloc_addend(entry, slot), LD_R_ABS, &value);
+
+    if (status == 0)
+        *slot = (uintptr_t) value;
+
+    if (astia_mprotect((void*) (uintptr_t) page, length, restore) != 0)
+        return 2;
+
+    return status;
+}
+
 static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t bytes,
                       int skip_jump_slots, uint64_t* pending) {
     if (rela == 0 || bytes == 0)
@@ -1688,8 +1775,19 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
             const uint64_t write_size =
                 type == LD_R_TPOFF32 ? sizeof(int32_t) : sizeof(uintptr_t);
 
-            if (!relocation_target_valid(module, entry->r_offset, write_size))
+            if (!relocation_target_valid(module, entry->r_offset, write_size)) {
+                /* R_386_32/R_X86_64_64 against read-only text: patch it with
+                   the page temporarily writable instead of refusing. */
+                if (type == LD_R_ABS) {
+                    const int text = apply_text_relocation(module, entry);
+                    if (text != 0)
+                        return text;
+
+                    continue;
+                }
+
                 return 2;
+            }
 
             where = (uintptr_t*) (uintptr_t) (module->base + entry->r_offset);
         }
