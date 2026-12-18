@@ -49,7 +49,10 @@ elseif (ASTIA_DL_ARCH STREQUAL "armv7")
         endif ()
     endif ()
 elseif (ASTIA_DL_ARCH STREQUAL "ppc64")
-    set(_astia_dl_arch_flags -mcpu=power8 -mabi=elfv2 -mbig-endian)
+    # No FP/vector state is saved for userspace yet, so keep the interpreter
+    # off AltiVec/VSX even though the CPU supports it.
+    set(_astia_dl_arch_flags
+            -mcpu=power8 -mabi=elfv2 -mbig-endian -mno-altivec -mno-vsx)
 elseif (ASTIA_DL_ARCH STREQUAL "mips64")
     set(_astia_dl_arch_flags -mabi=64 -march=mips64r2 -mbig-endian)
     # The linker emits no dynamic relocations for local GOT slots, so the
