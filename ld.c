@@ -1644,10 +1644,10 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
     if (entry->r_offset > UINT64_MAX - base)
         return;
 
-    uintptr_t*     slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
+    uintptr_t* slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
 
 #if UINTPTR_MAX == UINT64_MAX
-    const uint64_t raw  = (uint64_t) *slot;
+    const uint64_t raw = (uint64_t) *slot;
 
     if (raw >= base && raw - base < vaddr_end)
         return;
