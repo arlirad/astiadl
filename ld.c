@@ -94,7 +94,8 @@ __attribute__((visibility("hidden"))) void* memcpy(void* dest, const void* sourc
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || defined(__mips__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || \
+    defined(__mips__) || defined(__powerpc__)
     unsigned char*       out = (unsigned char*) dest;
     const unsigned char* in  = (const unsigned char*) source;
 
@@ -112,7 +113,8 @@ __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || defined(__mips__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || \
+    defined(__mips__) || defined(__powerpc__)
     unsigned char* out = (unsigned char*) dest;
 
     for (unsigned long i = 0; i < size; ++i) {
@@ -2069,6 +2071,8 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
         __asm__ volatile("yield");
 #elif defined(__sparc__) || defined(__mips__)
         __asm__ volatile("nop");
+#elif defined(__powerpc__)
+        __asm__ volatile("or 1, 1, 1");
 #else
         __asm__ volatile("pause");
 #endif
@@ -2324,6 +2328,8 @@ static uint64_t ld_thread_pointer(void) {
                      : "memory");
 #elif defined(__i386__)
     __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
+#elif defined(__powerpc__)
+    __asm__ volatile("mr %0, 13" : "=r"(tp) : : "memory");
 #else
     __asm__ volatile("movq %%fs:0, %0" : "=r"(tp) : : "memory");
 #endif
