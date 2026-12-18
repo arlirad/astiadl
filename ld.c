@@ -1633,18 +1633,27 @@ static int relocation_target_valid(const ld_module* module, uint64_t offset,
 /* Idempotently bias one RELATIVE slot.  The kernel applies DT_RELA RELATIVE
    entries when it maps an image, but ELF32 REL entries carry their addend in
    the slot and are not applied there, so the loader has to fill them in.
-   A slot already pointing into the image is left alone, which keeps a second
-   pass (or a kernel that did apply them) harmless. */
+   On ELF64 a slot already pointing into the image is left alone, which keeps
+   a second pass (or a kernel that did apply them) harmless.  On ELF32 that
+   heuristic cannot work: a PIE's load bias may be smaller than the image
+   (ARMv7 loads at 0x10000), so a link-time address can already fall inside
+   [base, base + vaddr_end) before any relocation.  The kernel never applies
+   REL entries, so 32-bit slots are always biased exactly once. */
 static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
                                    const ld_reloc* entry) {
     if (entry->r_offset > UINT64_MAX - base)
         return;
 
     uintptr_t*     slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
+
+#if UINTPTR_MAX == UINT64_MAX
     const uint64_t raw  = (uint64_t) *slot;
 
     if (raw >= base && raw - base < vaddr_end)
         return;
+#else
+    (void) vaddr_end;
+#endif
 
     *slot = (uintptr_t) (base + ld_reloc_addend(entry, slot));
 }
@@ -2037,8 +2046,8 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
         astia_exit(142); /* .rela.plt index out of range */
 
     const ld_reloc* entry  = &module->jmprel[index];
-    const uint32_t  type   = (uint32_t) (entry->r_info & 0xffffffffu);
-    const uint32_t  symbol = (uint32_t) (entry->r_info >> 32);
+    const uint32_t  type   = LD_R_TYPE(entry->r_info);
+    const uint32_t  symbol = LD_R_SYM(entry->r_info);
 
     if (type != LD_R_JUMP_SLOT)
         astia_exit(147); /* a lazy PLT slot must be a JUMP_SLOT */
