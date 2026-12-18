@@ -1849,9 +1849,9 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
         }
 
 #if defined(__powerpc__)
-        const bool is_irelative = type == LD_R_IRELATIVE || type == LD_R_JMP_IREL;
+        const int is_irelative = type == LD_R_IRELATIVE || type == LD_R_JMP_IREL;
 #else
-        const bool is_irelative = type == LD_R_IRELATIVE;
+        const int is_irelative = type == LD_R_IRELATIVE;
 #endif
 
         if (is_irelative) {
