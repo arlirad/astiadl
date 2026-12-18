@@ -102,6 +102,7 @@ ld_start:
     cmpdi 20, 7          /* DT_RELA */
     bne 13f
     mr 16, 21
+    add 16, 16, 15      /* the table pointer is link-time: add the bias */
     b 14f
 13:
     cmpdi 20, 8          /* DT_RELASZ */
