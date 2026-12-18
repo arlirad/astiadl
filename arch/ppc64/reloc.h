@@ -11,8 +11,9 @@ enum {
     LD_R_DTPMOD64  = 68,  /* R_PPC64_DTPMOD64 */
     LD_R_DTPOFF64  = 78,  /* R_PPC64_DTPREL64 */
     LD_R_TPOFF64   = 73,  /* R_PPC64_TPREL64 */
-    LD_R_TPOFF32   = 0,   /* the ppc64 ABI has no 32-bit TPREL */
+    LD_R_TPOFF32   = 0,   /* no 32-bit TPREL: aliases NONE, skipped */
     LD_R_IRELATIVE = 248, /* R_PPC64_IRELATIVE */
+    LD_R_JMP_IREL  = 247, /* R_PPC64_JMP_IREL: handled as IRELATIVE */
 };
 
 /* Notes:

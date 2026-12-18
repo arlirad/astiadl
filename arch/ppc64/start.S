@@ -124,23 +124,26 @@ ld_start:
     /* r18 (RELACOUNT) is authoritative; the RELATIVE entries come first in
        the table, so iterate exactly those.  Elf64_Rela is 24 bytes. */
 
+    /* RELACOUNT is optional in the ELF spec: walk RELASZ and filter. */
     li 20, 0
 16:
-    cmpld 20, 18
+    cmpld 20, 17        /* offset vs RELASZ */
     bge 9f
-    mulli 21, 20, 24
-    add 21, 21, 16      /* &rela[i] */
+    add 21, 16, 20      /* &rela[i] */
     ld 22, 0(21)        /* r_offset */
     ld 23, 8(21)        /* r_info */
     ld 24, 16(21)       /* r_addend */
     clrldi 23, 23, 32    /* type = r_info low 32 (ELFv2) */
     cmpwi 23, 22        /* R_PPC64_RELATIVE */
-    bne 17f
+    bne 18f
     add 22, 22, 15      /* base + r_offset */
     add 24, 24, 15      /* base + r_addend */
     std 24, 0(22)
+    b 17f
+18:
+    trap                /* unexpected dynamic relocation: do not skip it */
 17:
-    addi 20, 20, 1
+    addi 20, 20, 24
     b 16b
 9:
     mr 31, 1

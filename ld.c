@@ -1848,7 +1848,13 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
             continue;
         }
 
-        if (type == LD_R_IRELATIVE) {
+#if defined(__powerpc__)
+        const bool is_irelative = type == LD_R_IRELATIVE || type == LD_R_JMP_IREL;
+#else
+        const bool is_irelative = type == LD_R_IRELATIVE;
+#endif
+
+        if (is_irelative) {
             // The addend is the resolver's address relative to the image base;
             // the result is written in the second phase.
             if (addend < 0 || !load_range_valid(module->phdr, module->phnum,
