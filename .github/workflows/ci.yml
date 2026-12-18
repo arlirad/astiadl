@@ -63,3 +63,50 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -R "astia_(dl|initrd_boot)" --output-on-failure
+
+  ppc64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out this component
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: component
+
+      - name: Check out the integration tree
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astia
+          path: astia
+          submodules: false
+
+      - name: Initialize the other components
+        run: astia/toolchain/init-submodules.sh
+
+      - name: Expose the pinned LLVM tools
+        run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 cmake lld-18 llvm-18 ninja-build python3
+
+      - name: Overlay this component
+        run: |
+          rm -rf astia/dl
+          mkdir -p astia/dl
+          cp -a component/. astia/dl/
+
+      - name: Build for ppc64
+        run: |
+          cmake -S astia/dl -B build-ppc64 -G Ninja \
+            -DASTIA_DL_ARCH=ppc64 \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_ASM_COMPILER=clang-18 \
+            -DCMAKE_C_COMPILER_TARGET=powerpc64-unknown-linux-gnu \
+            -DCMAKE_ASM_COMPILER_TARGET=powerpc64-unknown-linux-gnu \
+            -DCMAKE_C_FLAGS=-I$GITHUB_WORKSPACE/astia/kernel/include/arch/ppc64 \
+            -DCMAKE_ASM_FLAGS=-I$GITHUB_WORKSPACE/astia/kernel/include/arch/ppc64 \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
+          cmake --build build-ppc64 --parallel 4
