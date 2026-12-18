@@ -3683,12 +3683,14 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
 
         int lazy = g_modules[module].lazy;
 
-#if defined(__aarch64__) || defined(__arm__) || defined(__mips__) || defined(__i386__)
-        /* No AArch64/ARMv7/MIPS/i386 lazy PLT stub yet: resolve every JUMP_SLOT
-           eagerly.  The AArch64 PLT passes its symbol slot on the stack, which
-           this resolver does not decode, the ARMv7 lazy entry is a trap, and
-           the i686 entry is a deliberate ud2, so eager binding keeps calls
-           working. */
+#if defined(__aarch64__) || defined(__arm__) || defined(__mips__) || \
+    defined(__i386__) || defined(__powerpc__)
+        /* No ppc64/AArch64/ARMv7/MIPS/i386 lazy PLT stub yet: resolve every
+           JUMP_SLOT eagerly.  The ppc64 .glink stub branches to GOT[2] (our
+           spin shim), the AArch64 PLT passes its symbol slot on the stack,
+           which this resolver does not decode, the ARMv7 lazy entry is a
+           trap, and the i686 entry is a deliberate ud2, so eager binding
+           keeps calls working. */
         lazy = 0;
 #endif
 
