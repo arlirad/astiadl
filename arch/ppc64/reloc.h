@@ -10,7 +10,7 @@ enum {
     LD_R_RELATIVE  = 22,  /* R_PPC64_RELATIVE */
     LD_R_DTPMOD64  = 68,  /* R_PPC64_DTPMOD64 */
     LD_R_DTPOFF64  = 78,  /* R_PPC64_DTPREL64 */
-    LD_R_TPOFF64   = 80,  /* R_PPC64_TPREL64 */
+    LD_R_TPOFF64   = 73,  /* R_PPC64_TPREL64 */
     LD_R_TPOFF32   = 0,   /* the ppc64 ABI has no 32-bit TPREL */
     LD_R_IRELATIVE = 248, /* R_PPC64_IRELATIVE */
 };
