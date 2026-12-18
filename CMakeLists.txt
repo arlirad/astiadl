@@ -21,7 +21,8 @@ target_include_directories(ld_astia PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/arch/${ASTIA_DL_ARCH}
         ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/../libc/include)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../libc/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../libc/include/arch/${ASTIA_DL_ARCH})
 
 if (ASTIA_DL_ARCH STREQUAL "aarch64")
     set(_astia_dl_arch_flags -mno-outline-atomics -mstrict-align)
@@ -47,6 +48,11 @@ elseif (ASTIA_DL_ARCH STREQUAL "armv7")
                     "-L${_astia_dl_arm_libgcc_dir}" gcc)
         endif ()
     endif ()
+elseif (ASTIA_DL_ARCH STREQUAL "ppc64")
+    # No FP/vector state is saved for userspace yet, so keep the interpreter
+    # off AltiVec/VSX even though the CPU supports it.
+    set(_astia_dl_arch_flags
+            -mcpu=power8 -mabi=elfv2 -mbig-endian -mno-altivec -mno-vsx)
 elseif (ASTIA_DL_ARCH STREQUAL "mips64")
     set(_astia_dl_arch_flags -mabi=64 -march=mips64r2 -mbig-endian)
     # The linker emits no dynamic relocations for local GOT slots, so the
@@ -69,6 +75,10 @@ target_compile_options(ld_astia PRIVATE
         -ffreestanding -fno-stack-protector -fno-plt -fno-builtin
         -fno-asynchronous-unwind-tables ${_astia_dl_arch_flags}
         -Wall -Wextra)
+
+if (ASTIA_DL_ARCH STREQUAL "ppc64")
+    target_link_options(ld_astia PRIVATE -fuse-ld=lld)
+endif ()
 
 target_link_options(ld_astia PRIVATE
         -nostdlib

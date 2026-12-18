@@ -94,7 +94,8 @@ __attribute__((visibility("hidden"))) void* memcpy(void* dest, const void* sourc
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || defined(__mips__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || \
+    defined(__mips__) || defined(__powerpc__)
     unsigned char*       out = (unsigned char*) dest;
     const unsigned char* in  = (const unsigned char*) source;
 
@@ -112,7 +113,8 @@ __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
                                                    unsigned long size) {
     void* result = dest;
 
-#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || defined(__mips__)
+#if defined(__aarch64__) || defined(__sparc__) || defined(__arm__) || \
+    defined(__mips__) || defined(__powerpc__)
     unsigned char* out = (unsigned char*) dest;
 
     for (unsigned long i = 0; i < size; ++i) {
@@ -1846,7 +1848,13 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
             continue;
         }
 
-        if (type == LD_R_IRELATIVE) {
+#if defined(__powerpc__)
+        const int is_irelative = type == LD_R_IRELATIVE || type == LD_R_JMP_IREL;
+#else
+        const int is_irelative = type == LD_R_IRELATIVE;
+#endif
+
+        if (is_irelative) {
             // The addend is the resolver's address relative to the image base;
             // the result is written in the second phase.
             if (addend < 0 || !load_range_valid(module->phdr, module->phnum,
@@ -2069,6 +2077,8 @@ __attribute__((visibility("hidden"))) uint64_t ld_lazy_resolve(ld_module* module
         __asm__ volatile("yield");
 #elif defined(__sparc__) || defined(__mips__)
         __asm__ volatile("nop");
+#elif defined(__powerpc__)
+        __asm__ volatile("or 1, 1, 1");
 #else
         __asm__ volatile("pause");
 #endif
@@ -2324,6 +2334,8 @@ static uint64_t ld_thread_pointer(void) {
                      : "memory");
 #elif defined(__i386__)
     __asm__ volatile("movl %%gs:0, %0" : "=r"(tp) : : "memory");
+#elif defined(__powerpc__)
+    __asm__ volatile("mr %0, 13" : "=r"(tp) : : "memory");
 #else
     __asm__ volatile("movq %%fs:0, %0" : "=r"(tp) : : "memory");
 #endif
@@ -3671,12 +3683,14 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
 
         int lazy = g_modules[module].lazy;
 
-#if defined(__aarch64__) || defined(__arm__) || defined(__mips__) || defined(__i386__)
-        /* No AArch64/ARMv7/MIPS/i386 lazy PLT stub yet: resolve every JUMP_SLOT
-           eagerly.  The AArch64 PLT passes its symbol slot on the stack, which
-           this resolver does not decode, the ARMv7 lazy entry is a trap, and
-           the i686 entry is a deliberate ud2, so eager binding keeps calls
-           working. */
+#if defined(__aarch64__) || defined(__arm__) || defined(__mips__) || \
+    defined(__i386__) || defined(__powerpc__)
+        /* No ppc64/AArch64/ARMv7/MIPS/i386 lazy PLT stub yet: resolve every
+           JUMP_SLOT eagerly.  The ppc64 .glink stub branches to GOT[2] (our
+           spin shim), the AArch64 PLT passes its symbol slot on the stack,
+           which this resolver does not decode, the ARMv7 lazy entry is a
+           trap, and the i686 entry is a deliberate ud2, so eager binding
+           keeps calls working. */
         lazy = 0;
 #endif
 
