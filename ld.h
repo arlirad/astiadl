@@ -72,13 +72,15 @@ typedef ld_dyn  Elf64_Dyn;
 typedef ld_phdr Elf64_Phdr;
 typedef ld_sym  Elf64_Sym;
 
-/* ELF64 calls it Rela and carries the addend; ELF32's Rel stores the addend
- * at the relocated word instead. */
+/* ELF64 and PowerPC ELF32 call it Rela and carry the addend in the entry;
+ * the other ELF32 ports use Rel and store the addend at the relocated word. */
 typedef struct {
     ld_addr r_offset;
     ld_addr r_info;
 #if UINTPTR_MAX == UINT64_MAX
     int64_t r_addend;
+#elif defined(__powerpc__)
+    int32_t r_addend;
 #endif
 } ld_reloc;
 
@@ -128,6 +130,10 @@ static inline uint64_t ld_reloc_addend(const ld_reloc* entry, const void* where)
     (void) where;
 
     return (uint64_t) entry->r_addend;
+#elif defined(__powerpc__)
+    (void) where;
+
+    return (uint64_t) (int64_t) entry->r_addend;
 #else
     (void) entry;
 

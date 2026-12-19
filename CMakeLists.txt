@@ -53,6 +53,10 @@ elseif (ASTIA_DL_ARCH STREQUAL "ppc64")
     # off AltiVec/VSX even though the CPU supports it.
     set(_astia_dl_arch_flags
             -mcpu=power8 -mabi=elfv2 -mbig-endian -mno-altivec -mno-vsx)
+elseif (ASTIA_DL_ARCH STREQUAL "ppc32")
+    # 32-bit big-endian PowerPC (SysV ABI).  No FP/vector state is saved for
+    # userspace, so keep the interpreter off AltiVec/VSX.
+    set(_astia_dl_arch_flags -m32 -mbig-endian -mno-altivec -mno-vsx)
 elseif (ASTIA_DL_ARCH STREQUAL "mips64")
     set(_astia_dl_arch_flags -mabi=64 -march=mips64r2 -mbig-endian)
     # The linker emits no dynamic relocations for local GOT slots, so the
@@ -78,6 +82,10 @@ target_compile_options(ld_astia PRIVATE
 
 if (ASTIA_DL_ARCH STREQUAL "ppc64")
     target_link_options(ld_astia PRIVATE -fuse-ld=lld)
+elseif (ASTIA_DL_ARCH STREQUAL "ppc32")
+    # The bare-metal powerpc-unknown-elf driver delegates linking to the host
+    # GCC; the Linux triple makes clang invoke ld.lld directly (ELF32 PPC).
+    target_link_options(ld_astia PRIVATE -fuse-ld=lld -target powerpc-linux-gnu)
 endif ()
 
 target_link_options(ld_astia PRIVATE
