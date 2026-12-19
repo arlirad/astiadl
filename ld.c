@@ -1639,8 +1639,11 @@ static int relocation_target_valid(const ld_module* module, uint64_t offset,
    a second pass (or a kernel that did apply them) harmless.  On ELF32 that
    heuristic cannot work: a PIE's load bias may be smaller than the image
    (ARMv7 loads at 0x10000), so a link-time address can already fall inside
-   [base, base + vaddr_end) before any relocation.  The kernel never applies
-   REL entries, so 32-bit slots are always biased exactly once. */
+   [base, base + vaddr_end) before any relocation.  PowerPC ELF32 is the
+   exception that uses RELA: its addend is explicit, so comparing the slot
+   with base + addend is exact, and the kernel's map-time pass is harmless.
+   The remaining 32-bit ports use REL, which the kernel never applies, so
+   their slots are always biased exactly once. */
 static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
                                    const ld_reloc* entry) {
     if (entry->r_offset > UINT64_MAX - base)
@@ -1652,6 +1655,11 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
     const uint64_t raw = (uint64_t) *slot;
 
     if (raw >= base && raw - base < vaddr_end)
+        return;
+#elif defined(__powerpc__)
+    (void) vaddr_end;
+
+    if (*slot == (uintptr_t) (base + ld_reloc_addend(entry, slot)))
         return;
 #else
     (void) vaddr_end;
