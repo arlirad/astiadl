@@ -149,8 +149,8 @@ ld_start:
     mr 31, 1
     /* ld_main is an ELFv2 callee: its prologue stores LR at 16(caller_sp)
        BEFORE allocating its frame.  With the startup frame as the linkage
-       area that store overwrites argv[1]/argv[2] (astiakrn#952).  Give the
-       call its own frame; the startup frame stays untouched below it. */
+       area that store overwrites argv[1] (astiakrn#952).  Give the call its
+       own frame; the startup frame stays untouched below it. */
     stdu 1, -32(1)
     mr 3, 31
     bl ld_main
