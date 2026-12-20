@@ -152,6 +152,7 @@ static int ld_streq(const char* left, const char* right) {
 
 static astia_rings* g_ring;
 static uint64_t     g_tag;
+static int          g_ring_owner; /* pid that acquired g_ring */
 
 static uint64_t ld_monotonic_ns(void) {
     astia_timespec now;
@@ -172,9 +173,29 @@ static const ld_aio_backend g_aio_backend = {
     .now_ns     = ld_monotonic_ns,
 };
 
+/* The ring slot is process-owned, but this handle is plain static state that
+ * fork copies into the child.  The child must never submit through the
+ * parent's slot, so remember which process acquired the ring and let the
+ * first use in a child set up its own. */
+static astia_rings* ld_ring(void) {
+    const int pid = (int) astia_getpid();
+
+    if (g_ring != NULL && g_ring_owner != pid) {
+        g_ring = NULL;
+        g_tag  = 0;
+    }
+
+    if (g_ring == NULL && astia_io_setup(64, 0, &g_ring) >= 0)
+        g_ring_owner = pid;
+
+    return g_ring;
+}
+
 static long aio_op(uint32_t op, int32_t fd, uint32_t flags, uint64_t offset,
                    uint64_t address, uint32_t length, uint32_t aux) {
-    if (g_ring == NULL && astia_io_setup(64, 0, &g_ring) < 0)
+    astia_rings* ring = ld_ring();
+
+    if (ring == NULL)
         return -EIO;
 
     astia_sqe sqe = {0};
@@ -188,21 +209,21 @@ static long aio_op(uint32_t op, int32_t fd, uint32_t flags, uint64_t offset,
     sqe.aux       = aux;
     sqe.user_data = ++g_tag;
 
-    const long rc = ld_aio_submit(&g_aio_backend, g_ring, &sqe);
+    const long rc = ld_aio_submit(&g_aio_backend, ring, &sqe);
 
     if (rc < 0)
         return rc;
 
     int        timed_out = 0;
-    const long result    = ld_aio_wait(&g_aio_backend, g_ring, sqe.user_data,
-                                       &ld_aio_wait_bounds, &timed_out);
+    const long result =
+        ld_aio_wait(&g_aio_backend, ring, sqe.user_data, &ld_aio_wait_bounds, &timed_out);
 
     if (timed_out == 0)
         return result;
 
     /* The ring keeps the cancelled operation's -ECANCELED and the cancel
        acknowledgement; the bounded drain keeps them out of the next call. */
-    (void) ld_aio_cancel(&g_aio_backend, g_ring, sqe.user_data, ++g_tag,
+    (void) ld_aio_cancel(&g_aio_backend, ring, sqe.user_data, ++g_tag,
                          &ld_aio_cancel_bounds);
 
     return result;
