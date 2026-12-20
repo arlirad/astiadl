@@ -10,7 +10,7 @@ if (NOT EXISTS "${ASTIA_DL_INTEGRATION_ROOT}/kernel/include/astia/api/aio.h" OR
     return()
 endif ()
 
-add_executable(ld_ring_fork_test ring_fork_test.c ../ring.c)
+add_executable(ld_ring_fork_test ring_fork_test.c)
 target_compile_definitions(ld_ring_fork_test PRIVATE LD_RING_TEST)
 target_include_directories(ld_ring_fork_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..

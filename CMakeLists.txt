@@ -11,7 +11,6 @@ set(ASTIA_DL_ARCH "x86_64" CACHE STRING "Interpreter architecture")
 add_library(ld_astia SHARED
         error.c
         ld.c
-        ring.c
         aio_wait.c
         mode.c
         symcount.c
