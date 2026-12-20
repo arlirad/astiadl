@@ -1,5 +1,7 @@
 #include "ring.h"
 
+#include <stddef.h>
+
 #ifdef LD_RING_TEST
 long ld_test_ring_setup(astia_rings** out);
 #define LD_RING_SETUP(out) ld_test_ring_setup(out)

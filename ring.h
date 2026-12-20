@@ -11,6 +11,10 @@
  * it is the epoch that makes an inherited handle detectable.  A child drops
  * the inherited handle on first use and sets up its own ring lazily, while the
  * parent keeps its ring and its tag sequence.
+ *
+ * The inherited mapping keeps the parent's ring alive until the child exits -
+ * the child never unmaps what it does not own - but the pid check prevents any
+ * submission through it from the child.
  */
 struct ld_ring {
     astia_rings* ring;

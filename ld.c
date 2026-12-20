@@ -153,6 +153,12 @@ static int ld_streq(const char* left, const char* right) {
 
 static struct ld_ring g_ring_state;
 
+/* kernel/tests/dl_unload_host.c includes this file and resets the ring handle
+   by its historical names; keep them bound to the one state instead of
+   duplicating it. */
+#define g_ring g_ring_state.ring
+#define g_tag g_ring_state.tag
+
 static uint64_t ld_monotonic_ns(void) {
     astia_timespec now;
 
