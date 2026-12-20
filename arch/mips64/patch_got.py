@@ -10,11 +10,13 @@ the load bias, so the loader can apply DT_REL at startup.
 
 The predicate follows the MIPS ABI rather than matching symbol values: every
 local GOT entry ([0, DT_MIPS_LOCAL_GOTNO)) is an address into the
-interpreter, so a slot is retargeted iff it has no REL32 entry yet and its
-value lies inside one of the interpreter's PT_LOAD virtual ranges.  Values
-outside those ranges are reserved slots or sentinels (e.g. 0x80000000) and
-are never retargeted; a zero stays zero.  Any value inside a PT_LOAD range
-is far below the architecture's user address limit by construction.
+interpreter - either a plain symbol address or a 64 KiB page anchor,
+((s + 0x8000) & ~0xffff) for %got_page/%got_ofst.  A slot without a REL32
+entry is retargeted iff it is such an address of one of the interpreter's
+PT_LOAD ranges: inside [p_vaddr, p_vaddr+p_memsz), or a 64 KiB multiple
+within 0x8000 of one (the reach of an anchor).  Reserved slots, zero and
+sentinels like 0x8000000000000000 are never retargeted.  All of these values
+are far below the architecture's user address limit by construction.
 
 Run as a post-link step on the interpreter; it edits the ELF in place.
 The interpreter must NOT be stripped before this step: the reserved entries
@@ -90,6 +92,17 @@ def main(argv):
             < slots_value + slots_size
         ]
 
+        def needs_bias(value):
+            for low, high in loaded:
+                if low <= value < high:
+                    return True
+
+                # Page anchor of a symbol in the range: (s + 0x8000) & ~0xffff.
+                if value % 0x10000 == 0 and low - 0x8000 <= value < high + 0x8000:
+                    return True
+
+            return False
+
         limit = min(len(got_data), local_gotno * 8) if local_gotno else len(got_data)
         targets = []
 
@@ -101,7 +114,7 @@ def main(argv):
 
             value = int.from_bytes(got_data[offset : offset + 8], "big")
 
-            if value != 0 and any(low <= value < high for low, high in loaded):
+            if value != 0 and needs_bias(value):
                 targets.append(slot)
 
         if len(targets) > len(reserved):

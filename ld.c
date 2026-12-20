@@ -1119,6 +1119,14 @@ static int module_init(ld_module* module, uint64_t base, const ld_phdr* phdr,
         rela_size   = dyn_tag(module, DT_RELSZ);
     }
 
+#if LD_REL_IN_FIELD
+    /* This port's ld_reloc is the 16-byte Rel form (the addend lives at the
+     * target word): a Rela table would be parsed with the wrong stride, so
+     * reject it instead of reading garbage. */
+    if (dyn_tag(module, DT_RELA) != 0)
+        return -1;
+#endif
+
     const uint64_t jmprel_offset = dyn_tag(module, DT_JMPREL);
     const uint64_t pltrel_size   = dyn_tag(module, DT_PLTRELSZ);
     const uint64_t pltgot_offset = dyn_tag(module, DT_PLTGOT);
