@@ -72,12 +72,20 @@ typedef ld_dyn  Elf64_Dyn;
 typedef ld_phdr Elf64_Phdr;
 typedef ld_sym  Elf64_Sym;
 
+/* MIPS64 (N64) is ELF64 but uses Rel: the addend lives at the relocated
+ * word, as on the 32-bit ports. */
+#if defined(__mips64) || defined(__mips64__)
+#define LD_REL_IN_FIELD 1
+#else
+#define LD_REL_IN_FIELD 0
+#endif
+
 /* ELF64 and PowerPC ELF32 call it Rela and carry the addend in the entry;
  * the other ELF32 ports use Rel and store the addend at the relocated word. */
 typedef struct {
     ld_addr r_offset;
     ld_addr r_info;
-#if UINTPTR_MAX == UINT64_MAX
+#if UINTPTR_MAX == UINT64_MAX && !LD_REL_IN_FIELD
     int64_t r_addend;
 #elif defined(__powerpc__)
     int32_t r_addend;
@@ -126,7 +134,7 @@ typedef struct {
 
 /* The addend of ENTRY, given the relocation target (where). */
 static inline uint64_t ld_reloc_addend(const ld_reloc* entry, const void* where) {
-#if UINTPTR_MAX == UINT64_MAX
+#if UINTPTR_MAX == UINT64_MAX && !LD_REL_IN_FIELD
     (void) where;
 
     return (uint64_t) entry->r_addend;
