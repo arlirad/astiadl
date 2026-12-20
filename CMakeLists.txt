@@ -11,6 +11,7 @@ set(ASTIA_DL_ARCH "x86_64" CACHE STRING "Interpreter architecture")
 add_library(ld_astia SHARED
         error.c
         ld.c
+        ring.c
         aio_wait.c
         mode.c
         symcount.c
@@ -99,3 +100,10 @@ set_target_properties(ld_astia PROPERTIES
         OUTPUT_NAME "ld.astia"
         PREFIX ""
         SUFFIX ".so")
+
+option(ASTIA_DL_BUILD_TESTS "Build host-side loader tests" OFF)
+
+if (ASTIA_DL_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif ()
