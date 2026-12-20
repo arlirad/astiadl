@@ -99,3 +99,10 @@ set_target_properties(ld_astia PROPERTIES
         OUTPUT_NAME "ld.astia"
         PREFIX ""
         SUFFIX ".so")
+
+option(ASTIA_DL_BUILD_TESTS "Build host-side loader tests" OFF)
+
+if (ASTIA_DL_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif ()

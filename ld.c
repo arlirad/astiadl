@@ -79,6 +79,7 @@
 #include "error.h"
 #include "mode.h"
 #include "reloc.h"
+#include "ring.h"
 #include "symcount.h"
 
 #include <dlfcn.h>
@@ -150,9 +151,13 @@ static int ld_streq(const char* left, const char* right) {
 /* Minimal file access: the ABI has no open(), so one AIO OPENAT call. */
 /* ------------------------------------------------------------------ */
 
-static astia_rings* g_ring;
-static uint64_t     g_tag;
-static int          g_ring_owner; /* pid that acquired g_ring */
+static struct ld_ring g_ring_state;
+
+/* kernel/tests/dl_unload_host.c includes this file and resets the ring handle
+   by its historical names; keep them bound to the one state instead of
+   duplicating it. */
+#define g_ring g_ring_state.ring
+#define g_tag g_ring_state.tag
 
 static uint64_t ld_monotonic_ns(void) {
     astia_timespec now;
@@ -173,28 +178,11 @@ static const ld_aio_backend g_aio_backend = {
     .now_ns     = ld_monotonic_ns,
 };
 
-/* The ring slot is process-owned, but this handle is plain static state that
- * fork copies into the child.  The child must never submit through the
- * parent's slot, so remember which process acquired the ring and let the
- * first use in a child set up its own. */
-static astia_rings* ld_ring(void) {
-    const int pid = (int) astia_getpid();
-
-    if (g_ring != NULL && g_ring_owner != pid) {
-        g_ring = NULL;
-        g_tag  = 0;
-    }
-
-    if (g_ring == NULL && astia_io_setup(64, 0, &g_ring) >= 0)
-        g_ring_owner = pid;
-
-    return g_ring;
-}
-
 static long aio_op(uint32_t op, int32_t fd, uint32_t flags, uint64_t offset,
                    uint64_t address, uint32_t length, uint32_t aux) {
-    astia_rings* ring = ld_ring();
-
+    /* The ring handle is inherited across fork but the slot is not: acquire
+       re-arms it when this process does not own the cached one. */
+    astia_rings* ring = ld_ring_acquire(&g_ring_state, (int) astia_getpid());
     if (ring == NULL)
         return -EIO;
 
@@ -207,7 +195,7 @@ static long aio_op(uint32_t op, int32_t fd, uint32_t flags, uint64_t offset,
     sqe.address   = address;
     sqe.length    = length;
     sqe.aux       = aux;
-    sqe.user_data = ++g_tag;
+    sqe.user_data = ld_ring_next_tag(&g_ring_state);
 
     const long rc = ld_aio_submit(&g_aio_backend, ring, &sqe);
 
@@ -223,8 +211,8 @@ static long aio_op(uint32_t op, int32_t fd, uint32_t flags, uint64_t offset,
 
     /* The ring keeps the cancelled operation's -ECANCELED and the cancel
        acknowledgement; the bounded drain keeps them out of the next call. */
-    (void) ld_aio_cancel(&g_aio_backend, ring, sqe.user_data, ++g_tag,
-                         &ld_aio_cancel_bounds);
+    (void) ld_aio_cancel(&g_aio_backend, ring, sqe.user_data,
+                         ld_ring_next_tag(&g_ring_state), &ld_aio_cancel_bounds);
 
     return result;
 }
