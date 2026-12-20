@@ -14,9 +14,11 @@ interpreter - either a plain symbol address or a 64 KiB page anchor,
 ((s + 0x8000) & ~0xffff) for %got_page/%got_ofst.  A slot without a REL32
 entry is retargeted iff it is such an address of one of the interpreter's
 PT_LOAD ranges: inside [p_vaddr, p_vaddr+p_memsz), or a 64 KiB multiple
-within 0x8000 of one (the reach of an anchor).  Reserved slots, zero and
-sentinels like 0x8000000000000000 are never retargeted.  All of these values
-are far below the architecture's user address limit by construction.
+within 0x8000 of one (the reach of an anchor).  A zero slot is a legitimate
+anchor for a symbol below 0x8000 (anchor = s & ~0xffff = 0), so it is
+retargeted too; sentinels like 0x8000000000000000 are never retargeted
+because they are far outside every band.  All of these values are far below
+the architecture's user address limit by construction.
 
 Run as a post-link step on the interpreter; it edits the ELF in place.
 The interpreter must NOT be stripped before this step: the reserved entries
@@ -114,7 +116,7 @@ def main(argv):
 
             value = int.from_bytes(got_data[offset : offset + 8], "big")
 
-            if value != 0 and needs_bias(value):
+            if needs_bias(value):
                 targets.append(slot)
 
         if len(targets) > len(reserved):
