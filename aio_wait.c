@@ -111,10 +111,11 @@ long ld_aio_wait(const ld_aio_backend* backend, astia_rings* ring, uint64_t tag,
         if (rc < 0)
             return rc;
 
-        /* Nothing completed and the ring took no work: after enough of
-           those the ring is wedged, not slow. */
-        if (++stalls >= LD_AIO_MAX_STALLS)
-            return -EBUSY;
+        /* Nothing completed and the ring took no work.  Without a clock the
+           poll backstop is the only bound, so stop early instead of spinning
+           it out; report it as a timeout so the caller cancels and drains. */
+        if (backend->now_ns() == 0 && ++stalls >= LD_AIO_MAX_STALLS)
+            return budget_timeout(timed_out);
 
         (void) backend->yield();
     }

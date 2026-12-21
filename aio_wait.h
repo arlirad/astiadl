@@ -48,7 +48,9 @@ typedef struct ld_aio_bounds {
 /* Consecutive polls that complete nothing and accept no submission mean the
    ring is wedged (a stale header, a lost completion): fail fast instead of
    burning the whole poll backstop on it, which under a debugger looks like an
-   endless io_submit(0) storm. */
+   endless io_submit(0) storm.  Only applied when the backend clock is
+   unavailable, so a working clock's deadline always fires first; the stall
+   reports -ETIMEDOUT so the caller still cancels and drains. */
 #define LD_AIO_MAX_STALLS ((uint32_t) (1u << 14))
 
 /* A cancel posts the target's -ECANCELED plus its own acknowledgement; give
