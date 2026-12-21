@@ -1649,26 +1649,35 @@ static int relocation_target_valid(const ld_module* module, uint64_t offset,
     return load_range_valid(module->phdr, module->phnum, offset, size, PF_R | PF_W);
 }
 
-/* Idempotently bias one RELATIVE slot.  The kernel applies DT_RELA RELATIVE
-   entries when it maps an image, but ELF32 REL entries carry their addend in
-   the slot and are not applied there, so the loader has to fill them in.
-   On ELF64 a slot already pointing into the image is left alone, which keeps
-   a second pass (or a kernel that did apply them) harmless.  On ELF32 that
-   heuristic cannot work: a PIE's load bias may be smaller than the image
-   (ARMv7 loads at 0x10000), so a link-time address can already fall inside
-   [base, base + vaddr_end) before any relocation.  PowerPC ELF32 is the
-   exception that uses RELA: its addend is explicit, so comparing the slot
-   with base + addend is exact, and the kernel's map-time pass is harmless.
-   The remaining 32-bit ports use REL, which the kernel never applies, so
-   their slots are always biased exactly once. */
-static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
-                                   const ld_reloc* entry) {
-    if (entry->r_offset > UINT64_MAX - base)
-        return;
+/* The PT_LOAD that maps the image-relative OFFSET, or null. */
+static const ld_phdr* image_segment(const ld_phdr* phdr, uint32_t phnum,
+                                    uint64_t offset) {
+    for (uint32_t i = 0; i < phnum; ++i) {
+        const ld_phdr* ph = &phdr[i];
 
-    uintptr_t* slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
+        if (ph->p_type != PT_LOAD || offset < ph->p_vaddr ||
+            offset - ph->p_vaddr >= ph->p_memsz)
+            continue;
 
+        return ph;
+    }
+
+    return 0;
+}
+
+/* Whether a RELATIVE slot already holds its biased value.  A link-time addend
+   is below vaddr_end, so when the load base is at or above the image end the
+   two possible values cannot overlap and the window test is exact.  A base
+   below the image size (a PIE loaded under its own span) makes it ambiguous,
+   and an ELF32 REL slot must then be biased unconditionally: its addend lives
+   in the slot, so there is no independent value to compare against.  PowerPC
+   ELF32 is the exception that uses RELA: its addend is explicit, so comparing
+   the slot with base + addend is exact. */
+static int relative_slot_applied(uint64_t base, uint64_t vaddr_end, const ld_reloc* entry,
+                                 const uintptr_t* slot) {
 #if UINTPTR_MAX == UINT64_MAX
+    (void) entry;
+
     const uint64_t raw = (uint64_t) *slot;
 
 #if LD_REL_IN_FIELD
@@ -1679,26 +1688,74 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
      * above the image, so no link-time value can fall in that window. */
     const uint64_t biased_end = ((vaddr_end + 0xffff) & ~(uint64_t) 0xffff) + 0x8000;
 
-    if (raw >= base && raw - base < biased_end)
-        return;
+    return raw >= base && raw - base < biased_end;
 #else
-    if (raw >= base && raw - base < vaddr_end)
-        return;
+    return raw >= base && raw - base < vaddr_end;
 #endif
 #elif defined(__powerpc__)
     (void) vaddr_end;
 
-    if (*slot == (uintptr_t) (base + ld_reloc_addend(entry, slot)))
-        return;
+    return *slot == (uintptr_t) (base + ld_reloc_addend(entry, slot));
 #else
-    (void) vaddr_end;
+    (void) entry;
+
+    const uint64_t raw = (uint64_t) *slot;
+
+    return base >= vaddr_end && raw >= base && raw - base < vaddr_end;
 #endif
+}
+
+/* Bias one RELATIVE slot.  The target must belong to a readable PT_LOAD of
+   the image.  A target inside PT_GNU_RELRO is made writable first: a kernel
+   or an earlier loader pass may already have protected it, and an ELF32 REL
+   addend lives in the slot, so the write cannot be deferred.  Anything else
+   that is not writable (executable text, rodata) is left alone rather than
+   patched through a temporary mapping: a RELATIVE entry never legitimately
+   points there. */
+static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end, const ld_phdr* phdr,
+                                   uint32_t phnum, uint64_t relro_start,
+                                   uint64_t relro_end, const ld_reloc* entry) {
+    if (entry->r_offset > UINT64_MAX - base)
+        return;
+
+    if (entry->r_offset > vaddr_end || vaddr_end - entry->r_offset < sizeof(uintptr_t))
+        return;
+
+    const ld_phdr* segment = image_segment(phdr, phnum, entry->r_offset);
+
+    if (segment == 0 || (segment->p_flags & PF_R) == 0)
+        return;
+
+    uintptr_t* slot = (uintptr_t*) (uintptr_t) (base + entry->r_offset);
+
+    if (relative_slot_applied(base, vaddr_end, entry, slot))
+        return;
+
+    const uint64_t address = base + entry->r_offset;
+
+    if (address > UINT64_MAX - sizeof(uintptr_t))
+        return;
+
+    if (relro_end > relro_start && address >= relro_start && address < relro_end) {
+        const uint64_t page_size = 4096;
+        const uint64_t page      = address & ~(page_size - 1);
+        const uint64_t end =
+            (address + sizeof(uintptr_t) + page_size - 1) & ~(page_size - 1);
+
+        if (astia_mprotect((void*) (uintptr_t) page, end - page,
+                           PROT_READ | PROT_WRITE) != 0)
+            return;
+    }
+    else if ((segment->p_flags & PF_W) == 0) {
+        return;
+    }
 
     *slot = (uintptr_t) (base + ld_reloc_addend(entry, slot));
 }
 
-static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_reloc* rel,
-                                 uint64_t bytes) {
+static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_phdr* phdr,
+                                 uint32_t phnum, uint64_t relro_start, uint64_t relro_end,
+                                 const ld_reloc* rel, uint64_t bytes) {
     if (rel == 0 || vaddr_end == 0 || bytes < sizeof(ld_reloc))
         return;
 
@@ -1707,11 +1764,11 @@ static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_rel
     for (uint64_t i = 0; i < entries; ++i) {
         const ld_reloc* entry = &rel[i];
 
-        if (LD_R_TYPE(entry->r_info) != LD_R_RELATIVE || entry->r_offset > vaddr_end ||
-            vaddr_end - entry->r_offset < sizeof(uintptr_t))
+        if (LD_R_TYPE(entry->r_info) != LD_R_RELATIVE)
             continue;
 
-        relocate_relative_slot(base, vaddr_end, entry);
+        relocate_relative_slot(base, vaddr_end, phdr, phnum, relro_start, relro_end,
+                               entry);
     }
 }
 
@@ -1874,13 +1931,17 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
         if (type == LD_R_RELATIVE) {
             // Already biased by the kernel on ELF64 (DT_RELA); ELF32 REL
             // entries still hold their addend and are filled in here.  The
-            // target can be read-only once the kernel has applied it, so only
-            // the readable range is required.
-            if (!load_range_valid(module->phdr, module->phnum, entry->r_offset,
+            // slot can sit in PT_GNU_RELRO, which an earlier pass may have
+            // protected already, so the write goes through the RELRO-aware
+            // path rather than a bare store.
+            if (module->vaddr_end == 0 ||
+                !load_range_valid(module->phdr, module->phnum, entry->r_offset,
                                   sizeof(uintptr_t), PF_R))
                 return 2;
 
-            relocate_relative_slot(module->base, module->vaddr_end, entry);
+            relocate_relative_slot(module->base, module->vaddr_end, module->phdr,
+                                   module->phnum, module->relro_start,
+                                   module->relro_start + module->relro_size, entry);
 
             continue;
         }
@@ -3530,8 +3591,10 @@ static int interpreter_module(uint64_t base) {
 /* The interpreter runs before any library is loaded, so its own RELATIVE
    relocations must be applied here: the kernel fills in DT_RELA (ELF64) at
    map time, but ELF32 REL entries carry their addend in the slot and are not
-   applied there.  apply_relative_range is idempotent, so a kernel that did
-   apply them is harmless. */
+   applied there.  A kernel that did apply them is harmless because
+   apply_relative_range skips slots that already hold their biased value.
+   The slots live in PT_GNU_RELRO, which a previous pass may have protected
+   already, so the writes go through relocate_relative_slot's RELRO path. */
 static void self_relocate(uint64_t base) {
     const ld_ehdr* header = (const ld_ehdr*) (uintptr_t) base;
 
@@ -3543,12 +3606,23 @@ static void self_relocate(uint64_t base) {
     const ld_phdr* phdr = (const ld_phdr*) (uintptr_t) (base + header->e_phoff);
 
     uint64_t      vaddr_end    = 0;
+    uint64_t      relro_start  = 0;
+    uint64_t      relro_end    = 0;
     const ld_dyn* dynamic      = 0;
     uint64_t      dynamic_size = 0;
 
     for (uint32_t i = 0; i < header->e_phnum; ++i) {
-        if (phdr[i].p_type == PT_LOAD && phdr[i].p_vaddr + phdr[i].p_memsz > vaddr_end)
+        if (phdr[i].p_type == PT_LOAD &&
+            phdr[i].p_vaddr <= UINT64_MAX - phdr[i].p_memsz &&
+            phdr[i].p_vaddr + phdr[i].p_memsz > vaddr_end)
             vaddr_end = phdr[i].p_vaddr + phdr[i].p_memsz;
+
+        if (phdr[i].p_type == PT_GNU_RELRO && phdr[i].p_memsz != 0 &&
+            phdr[i].p_vaddr <= UINT64_MAX - phdr[i].p_memsz &&
+            base <= UINT64_MAX - phdr[i].p_vaddr) {
+            relro_start = base + phdr[i].p_vaddr;
+            relro_end   = relro_start + phdr[i].p_memsz;
+        }
 
         if (phdr[i].p_type == PT_DYNAMIC) {
             dynamic      = (const ld_dyn*) (uintptr_t) (base + phdr[i].p_vaddr);
@@ -3558,6 +3632,28 @@ static void self_relocate(uint64_t base) {
 
     if (dynamic == 0 || dynamic_size < sizeof(ld_dyn))
         return;
+
+    /* The linker rounds RELRO up to a page boundary, so the header can
+       reach past the end of the LOAD that maps it.  Clamp to the mapped
+       bytes like module_init does; a target beyond them is not writable. */
+    if (relro_end > relro_start) {
+        const ld_phdr* relro_segment =
+            image_segment(phdr, header->e_phnum, relro_start - base);
+
+        if (relro_segment == 0 ||
+            relro_segment->p_vaddr > UINT64_MAX - relro_segment->p_memsz) {
+            relro_start = relro_end = 0;
+        }
+        else {
+            const uint64_t segment_vend = relro_segment->p_vaddr + relro_segment->p_memsz;
+
+            if (base > UINT64_MAX - segment_vend || relro_end > base + segment_vend)
+                relro_end = base + segment_vend;
+
+            if (relro_end <= relro_start)
+                relro_start = relro_end = 0;
+        }
+    }
 
     uint64_t rel = 0, relsz = 0, rela = 0, relasz = 0;
 
@@ -3578,11 +3674,13 @@ static void self_relocate(uint64_t base) {
     }
 
     if (rel != 0 && relsz != 0)
-        apply_relative_range(base, vaddr_end, (const ld_reloc*) (uintptr_t) (base + rel),
+        apply_relative_range(base, vaddr_end, phdr, header->e_phnum, relro_start,
+                             relro_end, (const ld_reloc*) (uintptr_t) (base + rel),
                              relsz);
 
     if (rela != 0 && relasz != 0)
-        apply_relative_range(base, vaddr_end, (const ld_reloc*) (uintptr_t) (base + rela),
+        apply_relative_range(base, vaddr_end, phdr, header->e_phnum, relro_start,
+                             relro_end, (const ld_reloc*) (uintptr_t) (base + rela),
                              relasz);
 }
 
