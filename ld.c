@@ -1739,11 +1739,15 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end, const ld_p
     if (relro_end > relro_start && address >= relro_start && address < relro_end) {
         const uint64_t page_size = 4096;
         const uint64_t page      = address & ~(page_size - 1);
+
+        if (address > UINT64_MAX - sizeof(uintptr_t) - (page_size - 1))
+            return;
+
         const uint64_t end =
             (address + sizeof(uintptr_t) + page_size - 1) & ~(page_size - 1);
 
-        // Left writable on purpose: self_relocate() re-applies the final
-        // RELRO protection once every entry has been processed.
+        // Left writable on purpose: apply_relro() re-applies the final
+        // RELRO protection after all relocations, IFUNC and TLS work.
         if (astia_mprotect((void*) (uintptr_t) page, end - page,
                            PROT_READ | PROT_WRITE) != 0)
             return;
@@ -3684,18 +3688,6 @@ static void self_relocate(uint64_t base) {
         apply_relative_range(base, vaddr_end, phdr, header->e_phnum, relro_start,
                              relro_end, (const ld_reloc*) (uintptr_t) (base + rela),
                              relasz);
-
-    // The RELATIVE pass may have opened RELRO pages write for its stores.
-    // Re-apply the final protection once, after every entry: the loader binds
-    // its own symbols eagerly (-z now), so nothing writes there afterwards.
-    if (relro_end > relro_start) {
-        const uint64_t page_size = 4096;
-        const uint64_t page      = relro_start & ~(page_size - 1);
-        const uint64_t end       = (relro_end + page_size - 1) & ~(page_size - 1);
-
-        if (astia_mprotect((void*) (uintptr_t) page, end - page, PROT_READ) != 0)
-            astia_exit(152);
-    }
 }
 
 __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
