@@ -1760,9 +1760,10 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end, const ld_p
 
     // Restore RELRO: the loader never writes these slots again, so leaving
     // the page writable would silently drop the protection the image was
-    // built with.
-    if (relro_length != 0)
-        (void) astia_mprotect((void*) (uintptr_t) relro_page, relro_length, PROT_READ);
+    // built with.  Fail closed like apply_module_relro() does.
+    if (relro_length != 0 &&
+        astia_mprotect((void*) (uintptr_t) relro_page, relro_length, PROT_READ) != 0)
+        astia_exit(152);
 }
 
 static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_phdr* phdr,
