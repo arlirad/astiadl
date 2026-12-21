@@ -65,7 +65,11 @@ ld_start:
      * nothing else will apply to the interpreter itself.
      */
 6:  ld      $3, %got(_DYNAMIC)($gp)
+    sltu    $8, $3, $5          # still a link-time value?
+    beqz    $8, 14f            # no: the kernel already applied the bias
+     nop
     daddu   $3, $3, $5          # _DYNAMIC run-time address
+14:
     move    $6, $zero          # DT_REL
     move    $7, $zero          # DT_RELSZ
 
@@ -96,6 +100,9 @@ ld_start:
     ld      $9, 0($6)          # r_offset
     daddu   $9, $9, $5
     ld      $10, 0($9)
+    sltu    $11, $10, $5       # still a link-time value?  (0 needs the bias too)
+    beqz    $11, 13f           # no: the kernel already applied the bias
+     nop
     daddu   $10, $10, $5
     sd      $10, 0($9)
 13: b       11b
@@ -106,7 +113,8 @@ ld_start:
      nop
     /* ld_main does not return in practice (it exits through a syscall);
      * keep the transfer anyway so a future returning entry has a path. */
-    jr      $2
+    move    $25, $2             /* t9 = payload entry: PIC prologue needs it */
+    jr      $25
      nop
     .end ld_start
 

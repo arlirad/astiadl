@@ -72,12 +72,20 @@ typedef ld_dyn  Elf64_Dyn;
 typedef ld_phdr Elf64_Phdr;
 typedef ld_sym  Elf64_Sym;
 
+/* MIPS64 (N64) is ELF64 but uses Rel: the addend lives at the relocated
+ * word, as on the 32-bit ports. */
+#if defined(__mips64) || defined(__mips64__)
+#define LD_REL_IN_FIELD 1
+#else
+#define LD_REL_IN_FIELD 0
+#endif
+
 /* ELF64 and PowerPC ELF32 call it Rela and carry the addend in the entry;
  * the other ELF32 ports use Rel and store the addend at the relocated word. */
 typedef struct {
     ld_addr r_offset;
     ld_addr r_info;
-#if UINTPTR_MAX == UINT64_MAX
+#if UINTPTR_MAX == UINT64_MAX && !LD_REL_IN_FIELD
     int64_t r_addend;
 #elif defined(__powerpc__)
     int32_t r_addend;
@@ -118,7 +126,13 @@ typedef struct {
 
 #if UINTPTR_MAX == UINT64_MAX
 #define LD_R_SYM(info) ((uint32_t) ((info) >> 32))
+#if LD_REL_IN_FIELD
+/* MIPS64 packs up to three relocation types into r_info
+ * (R_MIPS_REL32/R_MIPS_64 is 0x1203); the primary type is the low byte. */
+#define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffu))
+#else
 #define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffffffffu))
+#endif
 #else
 #define LD_R_SYM(info) ((uint32_t) ((info) >> 8))
 #define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffu))
@@ -126,7 +140,7 @@ typedef struct {
 
 /* The addend of ENTRY, given the relocation target (where). */
 static inline uint64_t ld_reloc_addend(const ld_reloc* entry, const void* where) {
-#if UINTPTR_MAX == UINT64_MAX
+#if UINTPTR_MAX == UINT64_MAX && !LD_REL_IN_FIELD
     (void) where;
 
     return (uint64_t) entry->r_addend;
@@ -156,39 +170,41 @@ enum {
 };
 
 enum {
-    DT_NULL         = 0,
-    DT_NEEDED       = 1,
-    DT_PLTRELSZ     = 2,
-    DT_HASH         = 4,
-    DT_STRTAB       = 5,
-    DT_SYMTAB       = 6,
-    DT_RELA         = 7,
-    DT_RELASZ       = 8,
-    DT_RELAENT      = 9,
-    DT_REL          = 17,
-    DT_RELSZ        = 18,
-    DT_RELENT       = 19,
-    DT_STRSZ        = 10,
-    DT_SYMENT       = 11,
-    DT_SONAME       = 14,
-    DT_PLTREL       = 20,
-    DT_GNU_HASH     = 0x6ffffef5,
-    DT_INIT         = 12,
-    DT_FINI         = 13,
-    DT_INIT_ARRAY   = 25,
-    DT_FINI_ARRAY   = 26,
-    DT_INIT_ARRAYSZ = 27,
-    DT_FINI_ARRAYSZ = 28,
-    DT_JMPREL       = 23,
-    DT_VERSYM       = 0x6ffffff0,
-    DT_VERDEF       = 0x6ffffffc,
-    DT_VERDEFNUM    = 0x6ffffffd,
-    DT_VERNEED      = 0x6ffffffe,
-    DT_VERNEEDNUM   = 0x6fffffff,
-    DT_PLTGOT       = 3,
-    DT_BIND_NOW     = 24,
-    DT_FLAGS        = 30,
-    DT_FLAGS_1      = 0x6ffffffb,
+    DT_NULL             = 0,
+    DT_NEEDED           = 1,
+    DT_PLTRELSZ         = 2,
+    DT_HASH             = 4,
+    DT_STRTAB           = 5,
+    DT_SYMTAB           = 6,
+    DT_RELA             = 7,
+    DT_RELASZ           = 8,
+    DT_RELAENT          = 9,
+    DT_REL              = 17,
+    DT_RELSZ            = 18,
+    DT_RELENT           = 19,
+    DT_STRSZ            = 10,
+    DT_SYMENT           = 11,
+    DT_SONAME           = 14,
+    DT_PLTREL           = 20,
+    DT_GNU_HASH         = 0x6ffffef5,
+    DT_INIT             = 12,
+    DT_FINI             = 13,
+    DT_INIT_ARRAY       = 25,
+    DT_FINI_ARRAY       = 26,
+    DT_INIT_ARRAYSZ     = 27,
+    DT_FINI_ARRAYSZ     = 28,
+    DT_JMPREL           = 23,
+    DT_VERSYM           = 0x6ffffff0,
+    DT_VERDEF           = 0x6ffffffc,
+    DT_VERDEFNUM        = 0x6ffffffd,
+    DT_VERNEED          = 0x6ffffffe,
+    DT_VERNEEDNUM       = 0x6fffffff,
+    DT_PLTGOT           = 3,
+    DT_MIPS_LOCAL_GOTNO = 0x7000000a,
+    DT_MIPS_GOTSYM      = 0x70000013,
+    DT_BIND_NOW         = 24,
+    DT_FLAGS            = 30,
+    DT_FLAGS_1          = 0x6ffffffb,
 };
 
 enum {
