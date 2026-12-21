@@ -1736,34 +1736,27 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end, const ld_p
     if (address > UINT64_MAX - sizeof(uintptr_t))
         return;
 
-    uint64_t relro_page   = 0;
-    uint64_t relro_length = 0;
-
     if (relro_end > relro_start && address >= relro_start && address < relro_end) {
         const uint64_t page_size = 4096;
         const uint64_t page      = address & ~(page_size - 1);
+
+        if (address > UINT64_MAX - sizeof(uintptr_t) - (page_size - 1))
+            return;
+
         const uint64_t end =
             (address + sizeof(uintptr_t) + page_size - 1) & ~(page_size - 1);
 
+        // Left writable on purpose: apply_relro() re-applies the final
+        // RELRO protection after all relocations, IFUNC and TLS work.
         if (astia_mprotect((void*) (uintptr_t) page, end - page,
                            PROT_READ | PROT_WRITE) != 0)
             return;
-
-        relro_page   = page;
-        relro_length = end - page;
     }
     else if ((segment->p_flags & PF_W) == 0) {
         return;
     }
 
     *slot = (uintptr_t) (base + ld_reloc_addend(entry, slot));
-
-    // Restore RELRO: the loader never writes these slots again, so leaving
-    // the page writable would silently drop the protection the image was
-    // built with.  Fail closed like apply_module_relro() does.
-    if (relro_length != 0 &&
-        astia_mprotect((void*) (uintptr_t) relro_page, relro_length, PROT_READ) != 0)
-        astia_exit(152);
 }
 
 static void apply_relative_range(uint64_t base, uint64_t vaddr_end, const ld_phdr* phdr,
