@@ -1671,8 +1671,20 @@ static void relocate_relative_slot(uint64_t base, uint64_t vaddr_end,
 #if UINTPTR_MAX == UINT64_MAX
     const uint64_t raw = (uint64_t) *slot;
 
+#if LD_REL_IN_FIELD
+    /* Rel-in-field ports also bias 64 KiB anchor bases, which can sit just
+     * above vaddr_end: an anchor for a link-time address s is
+     * (s + 0x8000) & ~0xffff, so the biased window has to reach
+     * align_up(vaddr_end) + 0x8000.  On these ports the load base is far
+     * above the image, so no link-time value can fall in that window. */
+    const uint64_t biased_end = ((vaddr_end + 0xffff) & ~(uint64_t) 0xffff) + 0x8000;
+
+    if (raw >= base && raw - base < biased_end)
+        return;
+#else
     if (raw >= base && raw - base < vaddr_end)
         return;
+#endif
 #elif defined(__powerpc__)
     (void) vaddr_end;
 
@@ -3727,6 +3739,52 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
         if (lazy)
             setup_lazy_binding(&g_modules[module], module, pending);
     }
+
+#if LD_REL_IN_FIELD
+    /* MIPS global GOT: entries [LOCAL_GOTNO, ...) correspond to dynamic
+     * symbols [GOTSYM, ...) and carry no .rel.dyn entry, so the linker must
+     * resolve and fill them itself (e.g. environ imported by crt0). */
+    for (int module = 0; module < g_module_count; ++module) {
+        ld_module* image = &g_modules[module];
+
+        if (image->pltgot == 0)
+            continue;
+
+        const uint64_t local = dyn_tag(image, DT_MIPS_LOCAL_GOTNO);
+        const uint64_t got_sym = dyn_tag(image, DT_MIPS_GOTSYM);
+
+        /* No MIPS GOT tags: not a MIPS-ABI image, leave its GOT alone. */
+        if (local == 0)
+            continue;
+
+        /* Local GOT entries are addresses into the image and need the load
+         * bias; the linker may not emit a REL32 entry for them.  Zero stays
+         * zero and flag words (0x80000000) stay untouched. */
+        for (uint64_t index = 0; index < local; ++index) {
+            const uint64_t value = image->pltgot[index];
+
+            if (value < 0x80000000u && value < image->base)
+                image->pltgot[index] = value + image->base;
+        }
+
+        for (uint64_t index = local; got_sym + (index - local) < image->symbol_count;
+             ++index) {
+            const uint32_t symbol_index = (uint32_t) (got_sym + (index - local));
+            const ld_sym*  symbol       = &image->symtab[symbol_index];
+            const ld_sym*  definition   = 0;
+            const ld_module* owner     = 0;
+
+            if (find_symbol(g_modules, g_module_count, image, symbol_index,
+                            image->strtab + symbol->st_name, &definition, &owner) != 0) {
+                image->pltgot[index] = 0;
+
+                continue;
+            }
+
+            image->pltgot[index] = owner->base + definition->st_value;
+        }
+    }
+#endif
 
     copy_tls_templates(g_modules, g_module_count, tls_tp);
 

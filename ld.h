@@ -126,7 +126,13 @@ typedef struct {
 
 #if UINTPTR_MAX == UINT64_MAX
 #define LD_R_SYM(info) ((uint32_t) ((info) >> 32))
+#if LD_REL_IN_FIELD
+/* MIPS64 packs up to three relocation types into r_info
+ * (R_MIPS_REL32/R_MIPS_64 is 0x1203); the primary type is the low byte. */
+#define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffu))
+#else
 #define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffffffffu))
+#endif
 #else
 #define LD_R_SYM(info) ((uint32_t) ((info) >> 8))
 #define LD_R_TYPE(info) ((uint32_t) ((info) & 0xffu))
@@ -194,6 +200,8 @@ enum {
     DT_VERNEED      = 0x6ffffffe,
     DT_VERNEEDNUM   = 0x6fffffff,
     DT_PLTGOT       = 3,
+    DT_MIPS_LOCAL_GOTNO = 0x7000000a,
+    DT_MIPS_GOTSYM      = 0x70000013,
     DT_BIND_NOW     = 24,
     DT_FLAGS        = 30,
     DT_FLAGS_1      = 0x6ffffffb,
