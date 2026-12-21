@@ -83,6 +83,8 @@ long ld_aio_wait(const ld_aio_backend* backend, astia_rings* ring, uint64_t tag,
 
     budget_init(&budget, backend, bounds);
 
+    uint32_t stalls = 0;
+
     for (;;) {
         astia_cqe* completion = backend->cq_peek(ring);
         if (completion != NULL) {
@@ -93,6 +95,8 @@ long ld_aio_wait(const ld_aio_backend* backend, astia_rings* ring, uint64_t tag,
 
             if (mine)
                 return result;
+
+            stalls = 0;
 
             if (budget_exhausted(&budget))
                 return budget_timeout(timed_out);
@@ -106,6 +110,11 @@ long ld_aio_wait(const ld_aio_backend* backend, astia_rings* ring, uint64_t tag,
         const long rc = backend->submit(ring, 0);
         if (rc < 0)
             return rc;
+
+        /* Nothing completed and the ring took no work: after enough of
+           those the ring is wedged, not slow. */
+        if (++stalls >= LD_AIO_MAX_STALLS)
+            return -EBUSY;
 
         (void) backend->yield();
     }
