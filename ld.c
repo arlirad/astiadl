@@ -3750,7 +3750,7 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
         if (image->pltgot == 0)
             continue;
 
-        const uint64_t local = dyn_tag(image, DT_MIPS_LOCAL_GOTNO);
+        const uint64_t local   = dyn_tag(image, DT_MIPS_LOCAL_GOTNO);
         const uint64_t got_sym = dyn_tag(image, DT_MIPS_GOTSYM);
 
         /* No MIPS GOT tags: not a MIPS-ABI image, leave its GOT alone. */
@@ -3769,10 +3769,10 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
 
         for (uint64_t index = local; got_sym + (index - local) < image->symbol_count;
              ++index) {
-            const uint32_t symbol_index = (uint32_t) (got_sym + (index - local));
-            const ld_sym*  symbol       = &image->symtab[symbol_index];
-            const ld_sym*  definition   = 0;
-            const ld_module* owner     = 0;
+            const uint32_t   symbol_index = (uint32_t) (got_sym + (index - local));
+            const ld_sym*    symbol       = &image->symtab[symbol_index];
+            const ld_sym*    definition   = 0;
+            const ld_module* owner        = 0;
 
             if (find_symbol(g_modules, g_module_count, image, symbol_index,
                             image->strtab + symbol->st_name, &definition, &owner) != 0) {
