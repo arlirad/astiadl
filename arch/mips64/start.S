@@ -113,7 +113,8 @@ ld_start:
      nop
     /* ld_main does not return in practice (it exits through a syscall);
      * keep the transfer anyway so a future returning entry has a path. */
-    jr      $2
+    move    $25, $2             /* t9 = payload entry: PIC prologue needs it */
+    jr      $25
      nop
     .end ld_start
 
