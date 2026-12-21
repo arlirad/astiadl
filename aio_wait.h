@@ -45,6 +45,14 @@ typedef struct ld_aio_bounds {
 #define LD_AIO_TIMEOUT_NS ((uint64_t) 5000000000ull)
 #define LD_AIO_MAX_POLLS ((uint32_t) (1u << 20))
 
+/* Consecutive polls that complete nothing and accept no submission mean the
+   ring is wedged (a stale header, a lost completion): fail fast instead of
+   burning the whole poll backstop on it, which under a debugger looks like an
+   endless io_submit(0) storm.  Only applied when the backend clock is
+   unavailable, so a working clock's deadline always fires first; the stall
+   reports -ETIMEDOUT so the caller still cancels and drains. */
+#define LD_AIO_MAX_STALLS ((uint32_t) (1u << 14))
+
 /* A cancel posts the target's -ECANCELED plus its own acknowledgement; give
    both a short, separately bounded chance to land. */
 #define LD_AIO_CANCEL_TIMEOUT_NS ((uint64_t) 250000000ull)
