@@ -292,6 +292,9 @@ typedef struct {
     int      startup;
     int      dynamic;
     int      prelinked;
+    /* The kernel already applied this image's RELATIVE relocations at
+       exec time; biasing them again would double the load bias. */
+    int      kernel_relocated;
     int      tls_static;
     int      nodelete;
     int      in_global;
