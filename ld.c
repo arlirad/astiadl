@@ -1935,11 +1935,19 @@ static int apply_rela(const ld_module* module, const ld_reloc* rela, uint64_t by
         }
 
         if (type == LD_R_RELATIVE) {
-            // Already biased by the kernel on ELF64 (DT_RELA); ELF32 REL
-            // entries still hold their addend and are filled in here.  The
-            // slot can sit in PT_GNU_RELRO, which an earlier pass may have
-            // protected already, so the write goes through the RELRO-aware
-            // path rather than a bare store.
+            // The kernel applies the exec payload's RELATIVE entries (both
+            // DT_RELA and DT_REL) before the interpreter runs, so they must
+            // not be biased again here: on ELF32 the slot's addend is the
+            // only value, and relative_slot_applied cannot tell an applied
+            // slot from an addend when the load base sits below the image
+            // end (a PIE loaded low, as on ARMv7).  Images the kernel did
+            // not map (dlopen groups) still get their RELATIVE entries
+            // here; the slot can sit in PT_GNU_RELRO, which an earlier pass
+            // may have protected already, so the write goes through the
+            // RELRO-aware path rather than a bare store.
+            if (module->kernel_relocated)
+                continue;
+
             if (module->vaddr_end == 0 ||
                 !load_range_valid(module->phdr, module->phnum, entry->r_offset,
                                   sizeof(uintptr_t), PF_R))
@@ -3595,10 +3603,11 @@ static int interpreter_module(uint64_t base) {
 }
 
 /* The interpreter runs before any library is loaded, so its own RELATIVE
-   relocations must be applied here: the kernel fills in DT_RELA (ELF64) at
-   map time, but ELF32 REL entries carry their addend in the slot and are not
-   applied there.  A kernel that did apply them is harmless because
-   apply_relative_range skips slots that already hold their biased value.
+   relocations must be applied here.  The kernel does apply RELATIVE entries
+   (DT_RELA and DT_REL alike) to the images it maps at exec time, but a
+   second pass is harmless: apply_relative_range skips slots that already
+   hold their biased value, and the interpreter's base is far above its
+   image end, so that test is exact.
    The slots live in PT_GNU_RELRO, which a previous pass may have protected
    already, so the writes go through relocate_relative_slot's RELRO path. */
 static void self_relocate(uint64_t base) {
@@ -3728,6 +3737,14 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
     g_modules[0].startup   = 1;
     g_modules[0].refcount  = 1;
     g_modules[0].in_global = 1;
+
+    /* Skip the RELATIVE pass only when the kernel says it already applied
+       it.  An older kernel that does not publish the flag keeps the
+       relative_slot_applied() heuristic in charge. */
+    const uintptr_t* at_relocated = auxv_value(sp, AT_ASTIA_EXEC_RELOCATED);
+
+    if (at_relocated != 0 && *at_relocated != 0)
+        g_modules[0].kernel_relocated = 1;
 
     /* Breadth-first over DT_NEEDED.  dlmap is identity-keyed, so a second
        request for an already-mapped image returns the same base; comparing

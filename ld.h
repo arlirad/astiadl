@@ -229,6 +229,8 @@ enum {
     AT_ASTIA_TLS_TP       = 0x42,
     AT_ASTIA_TLS_LIMIT    = 0x43,
     AT_ASTIA_PAYLOAD_BASE = 0x44,
+    /* Nonzero when the kernel applied the payload's RELATIVE relocations. */
+    AT_ASTIA_EXEC_RELOCATED = 0x45,
 };
 
 /* Symbol types: only the one the linker distinguishes matters. */
@@ -288,10 +290,13 @@ typedef struct {
     uint64_t relro_start;
     uint64_t relro_size;
     /* Registry and handle state. */
-    int      used;
-    int      startup;
-    int      dynamic;
-    int      prelinked;
+    int used;
+    int startup;
+    int dynamic;
+    int prelinked;
+    /* The kernel already applied this image's RELATIVE relocations at
+       exec time; biasing them again would double the load bias. */
+    int      kernel_relocated;
     int      tls_static;
     int      nodelete;
     int      in_global;
