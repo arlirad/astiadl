@@ -3737,8 +3737,14 @@ __attribute__((visibility("hidden"))) uint64_t ld_main(uintptr_t* sp) {
     g_modules[0].startup   = 1;
     g_modules[0].refcount  = 1;
     g_modules[0].in_global = 1;
-    /* The kernel loaded the payload and applied its RELATIVE entries. */
-    g_modules[0].kernel_relocated = 1;
+
+    /* Skip the RELATIVE pass only when the kernel says it already applied
+       it.  An older kernel that does not publish the flag keeps the
+       relative_slot_applied() heuristic in charge. */
+    const uintptr_t* at_relocated = auxv_value(sp, AT_ASTIA_EXEC_RELOCATED);
+
+    if (at_relocated != 0 && *at_relocated != 0)
+        g_modules[0].kernel_relocated = 1;
 
     /* Breadth-first over DT_NEEDED.  dlmap is identity-keyed, so a second
        request for an already-mapped image returns the same base; comparing
