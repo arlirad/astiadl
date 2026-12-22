@@ -288,10 +288,10 @@ typedef struct {
     uint64_t relro_start;
     uint64_t relro_size;
     /* Registry and handle state. */
-    int      used;
-    int      startup;
-    int      dynamic;
-    int      prelinked;
+    int used;
+    int startup;
+    int dynamic;
+    int prelinked;
     /* The kernel already applied this image's RELATIVE relocations at
        exec time; biasing them again would double the load bias. */
     int      kernel_relocated;
