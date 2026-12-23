@@ -2556,6 +2556,20 @@ __attribute__((visibility("default"))) void* __tls_get_addr(const ld_tls_index* 
     return (void*) (uintptr_t) (aligned + index->offset);
 }
 
+#if defined(__i386__)
+/* The i386 psABI has two resolver entry points.  __tls_get_addr takes the
+ * tls_index pointer as an ordinary stack argument; the GNU-regparm variant
+ * LLVM emits for global-dynamic accesses, ___tls_get_addr (three
+ * underscores), passes it in %eax.  Both must resolve the same index, so
+ * forward to the canonical implementation.  Only compiler-generated calls
+ * use this symbol - hand-written C must call __tls_get_addr. */
+__attribute__((regparm(1))) void* ___tls_get_addr(const ld_tls_index* index);
+
+__attribute__((visibility("default"))) void* ___tls_get_addr(const ld_tls_index* index) {
+    return __tls_get_addr(index);
+}
+#endif
+
 __attribute__((visibility("default"))) uint64_t ld_dtv_entries(void) {
     return __atomic_load_n(&g_dtv_count, __ATOMIC_ACQUIRE);
 }
