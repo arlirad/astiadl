@@ -2667,7 +2667,10 @@ static int load_module(const char* name, int flags, int* out, int* is_new) {
 
     ld_close(fd);
 
-    if (mapped < 0) {
+    /* The load bias is a high user address on some ports (0xffffffc0...
+       on riscv64) and reads back as a negative long, so only the small
+       negative errno range is a failure; success fills info.base. */
+    if (info.base == 0 && mapped < 0 && mapped > -4096) {
         set_error_path("dlopen: cannot map ", path);
 
         return -1;
