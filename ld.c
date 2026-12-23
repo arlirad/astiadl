@@ -2556,6 +2556,17 @@ __attribute__((visibility("default"))) void* __tls_get_addr(const ld_tls_index* 
     return (void*) (uintptr_t) (aligned + index->offset);
 }
 
+#if defined(__i386__)
+/* The i386 TLS ABI names the resolver with a triple underscore and passes
+ * the index in %eax (regparm(1)); that is what LLVM emits for
+ * global-dynamic TLS accesses.  Same resolver, different calling
+ * convention, so this entry only forwards. */
+__attribute__((visibility("default"), regparm(1))) void*
+___tls_get_addr(const ld_tls_index* index) {
+    return __tls_get_addr(index);
+}
+#endif
+
 __attribute__((visibility("default"))) uint64_t ld_dtv_entries(void) {
     return __atomic_load_n(&g_dtv_count, __ATOMIC_ACQUIRE);
 }
